@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-Linux.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.1 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.2 · Licence MIT
 # Incremental backup to an encrypted drive (Linux). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-Linux.sh
@@ -151,6 +151,9 @@ duree()  { local s=${1%.*}; (( s < 60 )) && { print -r -- "${s} s"; return; }
            (( s < 3600 )) && { print -r -- "$((s/60)) min $((s%60)) s"; return; }; print -r -- "$((s/3600)) h $((s%3600/60)) min"; }
 dans()   { [[ "$1/" == "$2/"* ]]; }                       # dans A B : A est B ou se trouve dans B
 monte()  { mountpoint -q -- "$1" 2>/dev/null; }          # un volume est monté sur ce chemin
+
+# Rend un dossier supprimable : cp -p conserve les droits des fichiers d'origine (un dossier en lecture seule, par exemple), ce qui empêcherait rm de les effacer. On redonne le droit d'écriture. Les liens symboliques ne sont pas suivis.
+deverrouiller() { chmod -R u+w "$1" 2>/dev/null; return 0; }
 
 # Témoins d'opération en cours : un fichier caché dans la corbeille, posé au début d'une opération et retiré à la fin. S'il est encore là au lancement suivant, c'est que l'opération a été interrompue (Ctrl + C, disque débranché, coupure…) : la corbeille n'est alors PAS vidée, pour ne rien perdre de ce qui y avait déjà été mis.
 marque_pose()   { mkdir -p "$CORBEILLE" && : > "$CORBEILLE/.en_cours_$1"; }   # dossiers | iphone
@@ -537,7 +540,7 @@ etape_iphone() {
           print -r -- "ancienne sauvegarde iPhone ($(date_lisible $dd)) : ${corb#$CORBEILLE/}" >> "$CORBEILLE/_Journal.txt"
         else erreur "L'ancienne sauvegarde n'a pas pu être mise à la corbeille : rien d'autre n'a été fait."; code=1; continue; fi
       else
-        [[ $ancien == "$cible/"?* ]] && rm -rf "$ancien"
+        [[ $ancien == "$cible/"?* ]] && { deverrouiller "$ancien"; rm -rf "$ancien"; }
         [[ -e $ancien ]] && { erreur "L'ancienne sauvegarde n'a pas pu être supprimée : rien d'autre n'a été fait."; code=1; continue; }
         ok "Ancienne sauvegarde supprimée."
       fi
@@ -843,7 +846,8 @@ if (( REPRISE )); then
 elif [[ -d $CORBEILLE ]]; then
   print -r -- "Vidage de la corbeille précédente…"
   [[ $CORBEILLE == "$DISQUE/"?* && $CORBEILLE != */.. ]] || { erreur "Chemin de corbeille inattendu : $CORBEILLE"; exit 1; }
-  rm -rf "$CORBEILLE" || { erreur "Impossible de vider la corbeille : $CORBEILLE"; exit 1; }
+  deverrouiller "$CORBEILLE"
+  rm -rf "$CORBEILLE" 2>"$TMP/rm.err" || { erreur "Impossible de vider la corbeille : $CORBEILLE ($(propre "$(tail -1 "$TMP/rm.err")"))"; print -r -- "  Supprime-la toi-même dans le Finder (Mettre à la corbeille), puis relance le script."; exit 1; }
 fi
 mkdir -p "$CORBEILLE" || { erreur "Impossible de créer la corbeille : $CORBEILLE"; exit 1; }
 (( REPRISE )) || print -r -- "Sauvegarde du $(date '+%Y-%m-%d %H:%M') – fichiers retirés de la sauvegarde (vidé à la prochaine exécution)" > "$CORBEILLE/_Journal.txt"
