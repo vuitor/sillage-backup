@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-Linux.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.4 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.1 · Licence MIT
 # Incremental backup to an encrypted drive (Linux). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-Linux.sh
@@ -580,7 +580,7 @@ done
   || { erreur "Configuration : NOMS, SOURCES, DESTINATIONS et EXCLUSIONS doivent avoir le même nombre d'éléments."; exit 1; }
 # Décalage horaire actuel, pour afficher les dates du rapport à l'heure locale.
 z=$(date +%z); TZ_SEC=$(( 10#${z:1:2} * 3600 + 10#${z:3:2} * 60 )); [[ ${z:0:1} == - ]] && TZ_SEC=$(( -TZ_SEC ))
-ACTIF=(); IDENT=(); for i in {1..$NP}; do ACTIF+=1; IDENT+=0; done
+ACTIF=(); IDENT=(); NL=(); for i in {1..$NP}; do ACTIF+=1; IDENT+=0; NL+=0; done
 
 print -r -- "${B}Sauvegarde vers disque chiffré${N}  ${G}$(date '+%Y-%m-%d %H:%M')${N}"
 
@@ -735,11 +735,9 @@ for i in {1..$NP}; do
   printf '\r\033[K%s' "  ${NOMS[i]} : lecture de la sauvegarde…"
   if [[ -d $dst ]]; then inventaire "$dst" "${EXCLUSIONS[i]}" "$TMP/d$i"
   else : > "$TMP/d$i.f"; : > "$TMP/d$i.d"; : > "$TMP/d$i.l"; : > "$TMP/d$i.err"; fi
-  if [[ -s $TMP/d$i.l ]]; then
-    printf '\r\033[K'
-    erreur "${NOMS[i]} : la sauvegarde contient un lien symbolique ($(head -1 "$TMP/d$i.l")). Par sécurité, ce dossier n'est pas sauvegardé : supprime ce lien sur le disque."
-    ACTIF[i]=0; continue
-  fi
+  # Liens symboliques présents dans la sauvegarde (copiés autrefois par un autre outil, par exemple ceux d'un dossier node_modules) : le script ne sauvegarde jamais les liens, ils n'ont donc rien à faire là. Ils sont retirés au lancement, avant toute autre opération, pour qu'aucune écriture ne puisse passer par eux. Un lien ne contient aucune donnée : sa cible est notée dans le journal de la corbeille.
+  NL[i]=$(grep -c . "$TMP/d$i.l")
+  (( NL[i] )) && AVERT+=("${NOMS[i]} : $(nombre ${NL[i]}) lien(s) symbolique(s) dans la sauvegarde, retiré(s) au lancement (par ex. $(head -1 "$TMP/d$i.l")). Leur cible est notée dans le journal de la corbeille.")
   printf '\r\033[K%s' "  ${NOMS[i]} : comparaison…"
   comparer "$TMP/s$i" "$TMP/d$i" "$TMP/p$i"
   read -r IDENT[i] ns nd < <(tr "$SEP" ' ' < "$TMP/p$i.stats")
@@ -769,7 +767,7 @@ for i in {1..$NP}; do
   resumer texte $i
   resumer html $i >> "$SECTIONS"
   read -r nA bA nM bM bMo nC bC nD bD nR nX < <(tr "$SEP" ' ' < "$TMP/r$i")
-  (( TOTAL_COPIE += bA + bM, TOTAL_FICHIERS += nA + nM, TOTAL_CORB += bD + bMo, TOTAL_CHANG += nA + nM + nC + nD + nR + nX ))
+  (( TOTAL_COPIE += bA + bM, TOTAL_FICHIERS += nA + nM, TOTAL_CORB += bD + bMo, TOTAL_CHANG += nA + nM + nC + nD + nR + nX + NL[i] ))
   nd=$(grep -c . "$TMP/d$i.f")
   if (( nd >= 50 && nD * 100 / nd >= SEUIL_ALERTE )); then
     AVERT+=("${NOMS[i]} : $(( nD * 100 / nd )) % des fichiers de la sauvegarde seraient retirés ($nD sur $nd). Vérifie que la source est complète.")
@@ -835,7 +833,7 @@ read -r rep || exit 1
 #   puis tout revérifier.
 T0=$EPOCHREALTIME
 ERREURS=()
-NB_CORB=0; NB_DEP=0; NB_COP=0
+NB_CORB=0; NB_DEP=0; NB_COP=0; NB_LIENS=0
 
 # 0) Corbeille précédente : vidée seulement maintenant, après la confirmation, et jamais après une opération interrompue (reprise).
 if (( REPRISE )); then
@@ -867,6 +865,13 @@ for i in {1..$NP}; do
   (( ACTIF[i] )) || continue
   src=${SOURCES[i]}; dst="$DISQUE/${DESTINATIONS[i]}"
   mkdir -p "$dst" || { ERREURS+=("${NOMS[i]} : impossible de créer $dst"); ACTIF[i]=0; continue; }
+  # Liens symboliques de la sauvegarde retirés en premier (le lien seul, jamais sa cible).
+  while IFS= read -r p; do
+    [[ -L "$dst/$p" ]] || continue
+    l=$(readlink "$dst/$p")
+    if rm -f "$dst/$p"; then print -r -- "lien symbolique retiré : ${NOMS[i]}/$p → $l" >> "$CORBEILLE/_Journal.txt"; (( ++NB_LIENS ))
+    else ERREURS+=("${NOMS[i]} : impossible de retirer le lien $p"); fi
+  done < "$TMP/d$i.l"
   find "$dst" -name '.~sauv-*' -type f -delete 2>/dev/null
   print -rn -- "  ${NOMS[i]} : suppressions et déplacements…"
   while IFS=$SEP read -r t sz mt osz omt p p2; do
@@ -935,7 +940,7 @@ for i in {1..$NP}; do
 done
 
 titre "Résultat"
-print -r -- "  Copiés : $(nombre $NB_COP) · déplacés sans recopie : $(nombre $NB_DEP) · mis à la corbeille : $(nombre $NB_CORB) · durée : $(duree $(( EPOCHREALTIME - T0 )))"
+print -r -- "  Copiés : $(nombre $NB_COP) · déplacés sans recopie : $(nombre $NB_DEP) · mis à la corbeille : $(nombre $NB_CORB)$( (( NB_LIENS )) && print -r -- " · liens retirés : $(nombre $NB_LIENS)") · durée : $(duree $(( EPOCHREALTIME - T0 )))"
 print -r -- "  ${G}Corbeille : $CORBEILLE (vidée à la prochaine sauvegarde)${N}"
 if (( ${#ERREURS} )); then
   print ""; alerte "${#ERREURS} erreur(s) :"

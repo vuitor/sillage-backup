@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 #
 # Sillage backup – sauvegarde-universal-Windows.ps1
-# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.4 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.1 · Licence MIT
 # Incremental backup to an encrypted drive (Windows). Documentation in French and English: README.md
 #
 # Lancement, dans PowerShell, depuis le dossier du script (première ligne : PowerShell 5.1, seconde : PowerShell 7) :
@@ -298,7 +298,7 @@ function Inventaire([string]$racine, [string]$excl) {
   $listeF = [Collections.Generic.Dictionary[string, long[]]]::new($CMP)
   $listeD = [Collections.Generic.List[string]]::new()
   $illisibles = [Collections.Generic.List[string]]::new()
-  $liens = 0
+  $liens = 0; $listeL = [Collections.Generic.List[string]]::new()
   $exclus = [Collections.Generic.HashSet[string]]::new($CMP)
   foreach ($x in ($excl -split ';')) {
     $x = $x.Trim().Trim('\', '/')
@@ -312,18 +312,18 @@ function Inventaire([string]$racine, [string]$excl) {
     foreach ($sd in $sous) {
       $r = if ($rel) { $rel + $DS + $sd.Name } else { $sd.Name }
       if ((IgnoreDossier $sd.Name) -or $exclus.Contains($r)) { continue }
-      if (EstLien $sd) { $liens++; continue }
+      if (EstLien $sd) { $liens++; $listeL.Add($r); continue }
       $listeD.Add($r); $pile.Push(@($sd, $r))
     }
     try { $fichiers = @($di.EnumerateFiles()) } catch { $illisibles.Add($(if ($rel) { $rel } else { '.' }) + ' : ' + (MsgErr $_)); continue }
     foreach ($fi in $fichiers) {
       if (IgnoreFichier $fi.Name) { continue }
-      if (EstLien $fi) { $liens++; continue }
       $r = if ($rel) { $rel + $DS + $fi.Name } else { $fi.Name }
+      if (EstLien $fi) { $liens++; $listeL.Add($r); continue }
       try { $listeF[$r] = [long[]]@($fi.Length, (Secondes $fi.LastWriteTimeUtc)) } catch { $illisibles.Add("$r : $(MsgErr $_)") }
     }
   }
-  return @{ F = $listeF; D = $listeD; L = $liens; E = $illisibles }
+  return @{ F = $listeF; D = $listeD; L = $liens; LP = $listeL; E = $illisibles }
 }
 
 # ─────────────────── Comparaison source / sauvegarde ───────────────────
@@ -911,7 +911,7 @@ try {
     [void][Sauvegarde.Veille]::SetThreadExecutionState([uint32]'0x80000001')   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
   } catch {} }
   $AVERT = [Collections.Generic.List[string]]::new()
-  $PLANS = @($null) * $NP; $INV_D = @($null) * $NP
+  $PLANS = @($null) * $NP; $INV_D = @($null) * $NP; $LIENS_D = @($null) * $NP
   for ($i = 0; $i -lt $NP; $i++) {
     if (-not $ACTIF[$i]) { continue }
     $src = $SOURCES[$i]; $dst = Joindre $DISQUE $DESTINATIONS[$i]
@@ -921,12 +921,11 @@ try {
     [Console]::Write("`r  $($NOMS[$i]) : lecture de la sauvegarde…".PadRight(60))
     if ([IO.Directory]::Exists($dst)) {
       $Dv = Inventaire $dst $EXCLUSIONS[$i]
-      if ($Dv.L -gt 0) {
-        Ecrit ''; Erreur "$($NOMS[$i]) : la sauvegarde contient un lien ou une jonction. Par sécurité, ce dossier n'est pas sauvegardé : supprime ce lien sur le disque."
-        $ACTIF[$i] = 0; continue
-      }
+      # Liens et jonctions présents dans la sauvegarde (copiés autrefois par un autre outil, par exemple) : le script ne sauvegarde jamais les liens, ils n'ont donc rien à faire là. Ils sont retirés au lancement, avant toute autre opération, pour qu'aucune écriture ne puisse passer par eux. Un lien ne contient aucune donnée : sa cible est notée dans le journal de la corbeille.
+      if ($Dv.L -gt 0) { $AVERT.Add("$($NOMS[$i]) : $(Nombre $Dv.L) lien(s) ou jonction(s) dans la sauvegarde, retiré(s) au lancement (par ex. $($Dv.LP[0])). Leur cible est notée dans le journal de la corbeille.") }
     }
-    else { $Dv = @{ F = [Collections.Generic.Dictionary[string, long[]]]::new($CMP); D = [Collections.Generic.List[string]]::new(); L = 0; E = [Collections.Generic.List[string]]::new() } }
+    else { $Dv = @{ F = [Collections.Generic.Dictionary[string, long[]]]::new($CMP); D = [Collections.Generic.List[string]]::new(); L = 0; LP = [Collections.Generic.List[string]]::new(); E = [Collections.Generic.List[string]]::new() } }
+    $LIENS_D[$i] = $Dv.LP
     [Console]::Write("`r  $($NOMS[$i]) : comparaison…".PadRight(60))
     $cmpR = Comparer $S $Dv
     $IDENT[$i] = $cmpR.Id
@@ -958,7 +957,7 @@ try {
     [void]$SECTIONS.Append($res.Html)
     $st = $res.Stats
     $TOTAL_COPIE += $st.bA + $st.bM; $TOTAL_FICHIERS += $st.nA + $st.nM; $TOTAL_CORB += $st.bD + $st.bMo
-    $TOTAL_CHANG += $st.nA + $st.nM + $st.nC + $st.nD + $st.nR + $st.nX
+    $TOTAL_CHANG += $st.nA + $st.nM + $st.nC + $st.nD + $st.nR + $st.nX + $LIENS_D[$i].Count
     $nd = $INV_D[$i]
     if ($nd -ge 50 -and [math]::Floor($st.nD * 100 / $nd) -ge $SEUIL_ALERTE) {
       $AVERT.Add("$($NOMS[$i]) : $([math]::Floor($st.nD * 100 / $nd)) % des fichiers de la sauvegarde seraient retirés ($($st.nD) sur $nd). Vérifie que la source est complète.")
@@ -1023,7 +1022,7 @@ try {
   $script:Etat = 'dossiers'
   $T0 = [Diagnostics.Stopwatch]::StartNew()
   $ERREURS = [Collections.Generic.List[string]]::new()
-  $script:NB_CORB = 0; $NB_DEP = 0; $NB_COP = 0
+  $script:NB_CORB = 0; $NB_DEP = 0; $NB_COP = 0; $NB_LIENS = 0
 
   # 0) Corbeille précédente : vidée seulement maintenant, après la confirmation, et jamais après une opération interrompue (reprise).
   if ($REPRISE) {
@@ -1059,6 +1058,17 @@ try {
     if (-not $ACTIF[$i]) { continue }
     $src = $SOURCES[$i]; $dst = Joindre $DISQUE $DESTINATIONS[$i]
     try { [void][IO.Directory]::CreateDirectory($dst) } catch { $ERREURS.Add("$($NOMS[$i]) : impossible de créer $dst"); $ACTIF[$i] = 0; continue }
+    # Liens et jonctions de la sauvegarde retirés en premier (le lien seul, jamais sa cible).
+    foreach ($p in $LIENS_D[$i]) {
+      $x = Joindre $dst $p
+      try {
+        $it = Get-Item -LiteralPath $x -Force -ErrorAction Stop
+        if (-not ($it.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        $cibleLien = "$($it.Target)"
+        $it.Delete()   # un lien vers un dossier est retiré sans que son contenu soit parcouru
+        Journal "lien retiré : $($NOMS[$i])$DS$p → $cibleLien"; $NB_LIENS++
+      } catch { $ERREURS.Add("$($NOMS[$i]) : impossible de retirer le lien $p") }
+    }
     foreach ($f in ([IO.DirectoryInfo]::new($dst)).EnumerateFiles('.~sauv-*', [IO.SearchOption]::AllDirectories)) { SupprimerFichier $f.FullName }
     Ecrit "  $($NOMS[$i]) : suppressions et déplacements…" -n
     foreach ($e in $PLANS[$i]) {
@@ -1138,7 +1148,7 @@ try {
   }
 
   Titre 'Résultat'
-  Ecrit "  Copiés : $(Nombre $NB_COP) · déplacés sans recopie : $(Nombre $NB_DEP) · mis à la corbeille : $(Nombre $script:NB_CORB) · durée : $(Duree $T0.Elapsed.TotalSeconds)"
+  Ecrit "  Copiés : $(Nombre $NB_COP) · déplacés sans recopie : $(Nombre $NB_DEP) · mis à la corbeille : $(Nombre $script:NB_CORB)$(if ($NB_LIENS) { " · liens retirés : $(Nombre $NB_LIENS)" }) · durée : $(Duree $T0.Elapsed.TotalSeconds)"
   Gris "  Corbeille : $CORBEILLE (vidée à la prochaine sauvegarde)"
   if ($ERREURS.Count) {
     Ecrit ''; Alerte "$($ERREURS.Count) erreur(s) :"

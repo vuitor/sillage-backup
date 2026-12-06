@@ -339,7 +339,7 @@ Une sauvegarde peut s'arrêter à tout moment : Ctrl + C, disque débranché, fe
 - La place libre est vérifiée avant la copie.
 - Chaque fichier est d'abord copié sous un nom temporaire caché, puis renommé une fois la copie vérifiée. Un fichier à moitié copié ne remplace donc jamais le bon.
 - La mise en veille est bloquée pendant la sauvegarde (`caffeinate` sous macOS, `systemd-inhibit` sous Linux, `SetThreadExecutionState` sous Windows).
-- **Liens symboliques et jonctions sur le disque de sauvegarde** : ils sont refusés. Un lien planté sur le disque par quelqu'un qui y a eu accès pourrait sinon faire écrire, déplacer ou supprimer des fichiers en dehors du disque. Le script vérifie les chemins des destinations, de la corbeille et de la sauvegarde iPhone, et le contenu de chaque sauvegarde. Il arrête ou ignore le dossier concerné et explique pourquoi.
+- **Liens symboliques et jonctions sur le disque de sauvegarde** : un lien sur le disque pourrait faire écrire, déplacer ou supprimer des fichiers en dehors du disque. Si le chemin d'une destination, de la corbeille ou de la sauvegarde iPhone passe par un lien, le script s'arrête. Les liens trouvés à l'intérieur d'une sauvegarde (copiés autrefois par un autre outil, par exemple ceux d'un dossier `node_modules`) sont annoncés à l'analyse, puis retirés au lancement, avant toute autre opération. Seul le lien est retiré, jamais sa cible, et sa cible est notée dans le journal de la corbeille. Le script ne sauvegarde jamais les liens : ils n'ont rien à faire dans une sauvegarde.
 - **Suppressions sans suivre les liens** : la corbeille et les anciennes sauvegardes iPhone sont supprimées sans jamais suivre un lien ou une jonction. Sous Windows, le script n'utilise pas `Remove-Item -Recurse`, qui peut suivre une jonction avec PowerShell 5.1.
 - **Noms vérifiés** : `NOMS`, `CORBEILLE_NOM` et les destinations ne peuvent contenir ni `..` ni séparateur de dossier là où ce n'est pas prévu. Une erreur de configuration ne peut donc pas faire écrire en dehors du disque ou de la corbeille.
 - **Affichage neutralisé** : les caractères de contrôle d'un nom de fichier ou d'appareil sont remplacés par `?` dans le terminal, et tout est échappé dans le rapport HTML. Un nom piégé ne peut ni piloter le terminal ni injecter de code dans le rapport.
@@ -394,7 +394,7 @@ Les trois versions ont été testées sur des données d'exemple :
 - première sauvegarde, dossier renommé, fichiers modifiés, supprimés et en lecture seule ;
 - noms avec accents, guillemets et caractères spéciaux, liens symboliques ;
 - interruption (Ctrl + C et arrêt brutal) puis reprise, sauvegarde iPhone avec reprise ;
-- sécurité : lien planté dans une sauvegarde, dans le chemin d'une destination et dans la corbeille, nom de fichier contenant des séquences d'échappement, nom de dossier invalide.
+- sécurité : liens plantés dans une sauvegarde (vers un dossier extérieur, et liens de type `node_modules/.bin`), dans le chemin d'une destination et dans la corbeille, nom de fichier contenant des séquences d'échappement, nom de dossier invalide.
 
 | Système | Testé avec | Pas testé |
 |---|---|---|
@@ -751,7 +751,7 @@ A backup can stop at any time: Ctrl + C, unplugged drive, closed window, compute
 - Free space is checked before copying.
 - Each file is first copied under a hidden temporary name, then renamed once the copy is checked. A half-copied file never replaces the good one.
 - Sleep is blocked during the backup (`caffeinate` on macOS, `systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows).
-- **Symbolic links and junctions on the backup drive**: they are refused. Otherwise, a link planted on the drive by someone who had access to it could make the script write, move or delete files outside the drive. The script checks the paths of the destinations, the recycle folder and the iPhone backup, and the content of each backup. It stops or skips the folder concerned and explains why.
+- **Symbolic links and junctions on the backup drive**: a link on the drive could make the script write, move or delete files outside the drive. If the path of a destination, the recycle folder or the iPhone backup goes through a link, the script stops. Links found inside a backup (copied earlier by another tool, for example those of a `node_modules` folder) are reported during the analysis, then removed at start, before any other operation. Only the link is removed, never its target, and the target is noted in the recycle folder's log. The script never backs up links: they don't belong in a backup.
 - **Deletions never follow links**: the recycle folder and old iPhone backups are deleted without ever following a link or junction. On Windows, the script doesn't use `Remove-Item -Recurse`, which can follow a junction in PowerShell 5.1.
 - **Names checked**: `NOMS`, `CORBEILLE_NOM` and the destinations can't contain `..` or a folder separator where none is expected. A configuration mistake can't make the script write outside the drive or the recycle folder.
 - **Safe display**: control characters in a file or device name are replaced with `?` in the terminal, and everything is escaped in the HTML report. A booby-trapped name can neither drive the terminal nor inject code into the report.
@@ -808,7 +808,7 @@ All three versions were tested on sample data:
 - first backup, renamed folder, modified, deleted and read-only files;
 - names with accents, quotes and special characters, symbolic links;
 - interruption (Ctrl + C and hard kill) then resume, iPhone backup with resume;
-- security: link planted in a backup, in a destination path and in the recycle folder, file name containing escape sequences, invalid folder name.
+- security: links planted in a backup (to an outside folder, and `node_modules/.bin`-style links), in a destination path and in the recycle folder, file name containing escape sequences, invalid folder name.
 
 | System | Tested with | Not tested |
 |---|---|---|
