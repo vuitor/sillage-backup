@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 #
 # Sillage backup – sauvegarde-universal-Windows.ps1
-# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.2 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.3 · Licence MIT
 # Incremental backup to an encrypted drive (Windows). Documentation in French and English: README.md
 #
 # Lancement, dans PowerShell, depuis le dossier du script (première ligne : PowerShell 5.1, seconde : PowerShell 7) :

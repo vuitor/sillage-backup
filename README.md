@@ -10,6 +10,10 @@ Chaque script compare chaque dossier à sa sauvegarde, montre précisément ce q
 
 Les scripts gèrent aussi le cas d'un dossier cloud synchronisé et d'un coffre Cryptomator déverrouillé, mais ils s'adaptent à n'importe quels dossiers en modifiant quelques lignes.
 
+Un quatrième script, pour macOS, copie ensuite ce disque de sauvegarde vers un second disque, pour garder une copie de secours (copie N-1). Il vérifie que la copie se fait dans le bon sens : un disque plus ancien ne peut jamais écraser le plus récent. Voir [Copie d'un disque vers un autre](#copie-dun-disque-vers-un-autre-macos).
+
+**Version actuelle : 1.0.3** ([historique des versions](#historique-des-versions)).
+
 ![Exemple de rapport HTML affiché avant la sauvegarde](Exemple%20de%20rapport.png)
 
 *Exemple de rapport : un dossier de photos renommé est déplacé sur le disque sans être recopié.*
@@ -21,8 +25,9 @@ Les scripts gèrent aussi le cas d'un dossier cloud synchronisé et d'un coffre 
 | macOS | `sauvegarde-universal-macOS.sh` | zsh | rien |
 | Linux | `sauvegarde-universal-Linux.sh` | zsh | zsh, s'il n'est pas déjà là |
 | Windows 10 ou 11 | `sauvegarde-universal-Windows.ps1` | PowerShell 5.1 ou 7 | rien (PowerShell 5.1 est fourni avec Windows) |
+| macOS, copie d'un disque vers un autre | `copie-disque-a-disque-macOS.sh` | zsh | rien |
 
-Tu n'as besoin que du fichier de ton système. Le fonctionnement, les confirmations, le rapport et la corbeille sont les mêmes partout.
+Pour la sauvegarde, tu n'as besoin que du fichier de ton système. Le fonctionnement, les confirmations, le rapport et la corbeille sont les mêmes partout. Le script de copie de disque est facultatif.
 
 ## Ce qu'ils font
 
@@ -282,6 +287,75 @@ Où se trouve la sauvegarde de l'iPhone :
 - **Windows** : sauvegarde faite par l'app Appareils Apple ou par iTunes, dans `%USERPROFILE%\Apple\MobileSync\Backup`. Si ce dossier n'existe pas, le script essaie celui d'iTunes téléchargé sur le site d'Apple : `%APPDATA%\Apple Computer\MobileSync\Backup`.
 - **Linux** : il n'y a pas d'emplacement standard. Une sauvegarde se fait avec `idevicebackup2 backup DOSSIER` (paquet `libimobiledevice-utils`). Indique ce `DOSSIER` dans `IPHONE_SOURCE` pour activer l'étape.
 
+## Copie d'un disque vers un autre (macOS)
+
+`copie-disque-a-disque-macOS.sh` rend un second disque identique à ton disque de sauvegarde. Tu disposes ainsi d'une copie de secours (copie N-1), que tu peux ranger ailleurs. Il reprend le fonctionnement des scripts de sauvegarde : analyse, rapport HTML, détection des déplacements, corbeille, barre de progression, reprise après interruption et vérification finale. Le disque d'origine n'est **jamais modifié**.
+
+### Configuration
+
+| Réglage | Rôle |
+|---|---|
+| `DISQUE_ORIGINE` | Le disque le plus à jour, qui est copié. Par exemple `/Volumes/NOM_DISQUE_ORIGINE`. **À modifier** |
+| `DISQUE_COPIE` | Le disque N-1, qui reçoit la copie. Son contenu devient identique à celui de l'origine. **À modifier** |
+| `UUID_ORIGINE`, `UUID_COPIE` | Facultatif mais conseillé : l'identifiant de volume de chaque disque. Le script refuse de copier si un disque branché ne correspond pas, même s'il porte le bon nom |
+| `EXCLUSIONS` | Dossiers du disque d'origine à ne pas copier, séparés par `;`. Par défaut, la corbeille des scripts de sauvegarde |
+| `CORBEILLE_NOM` | Nom de la corbeille sur le disque de copie (par défaut `_Corbeille de la derniere copie`) |
+| `SEUIL_ALERTE` | Pourcentage de fichiers retirés de la copie au-delà duquel une alerte s'affiche |
+
+Pour trouver l'identifiant de volume d'un disque branché :
+
+- le script l'affiche à la confirmation 1 ;
+- dans Terminal : `diskutil info "/Volumes/NOM_DU_DISQUE" | grep "Volume UUID"` ;
+- dans Utilitaire de disque : sélectionne le volume, puis Fichier > Lire les informations, ligne « UUID du volume ».
+
+L'identifiant change si le disque est reformaté : mets alors la valeur à jour.
+
+### Utilisation
+
+```zsh
+zsh copie-disque-a-disque-macOS.sh
+```
+
+1. **Confirmation 1, les disques** : le script affiche l'origine et la copie, leur identifiant, leur chiffrement et le sens de la copie (`Origine → Copie`), puis te demande de le confirmer.
+2. **Vérification 2, le sens de la copie** : le script compare les dates des deux disques et s'arrête si la copie contient quelque chose de plus récent que l'origine (voir ci-dessous).
+3. **Confirmation 3, le lancement** : résumé, rapport HTML, puis `oui` pour lancer la copie.
+
+### Vérification du sens de la copie
+
+Avant toute modification, le script vérifie que le disque le plus ancien ne va pas écraser le plus récent :
+
+1. **Les disques** : les deux doivent être branchés et différents. Si les identifiants sont renseignés, ils doivent correspondre.
+2. **La carte d'identité** : à chaque copie, le script écrit un petit fichier caché `.sillage-copie` à la racine du disque de copie. Si le disque indiqué comme origine porte ce fichier, les disques sont inversés : le script s'arrête.
+3. **Les dates** : si la copie contient un fichier plus récent que l'origine (modifié sur la copie, ou ajouté après la dernière modification de l'origine), le script s'arrête et liste ces fichiers. Rien n'est modifié.
+
+Si un jour tu veux échanger les rôles des deux disques, supprime d'abord le fichier `.sillage-copie` du disque qui devient l'origine.
+
+### Fichier « Dernière sauvegarde »
+
+Après chaque copie, un fichier texte daté est écrit à la racine du disque de copie, par exemple `2026-12-06 - Dernière sauvegarde.txt`. Il indique :
+
+- la date de la copie, les deux disques et le résultat ;
+- la liste des fichiers ajoutés, modifiés, déplacés et supprimés, des dossiers créés et retirés, et des éventuelles erreurs.
+
+Il remplace celui de la copie précédente. S'il n'y a rien à copier, il n'est pas modifié : il garde la date de la dernière copie qui a changé quelque chose.
+
+### Messages propres à la copie de disque
+
+| Message | Signification |
+|---|---|
+| `⛔ Le disque d'origine « … » est lui-même une copie` | Les disques semblent inversés. Vérifie `DISQUE_ORIGINE` et `DISQUE_COPIE`. |
+| `⛔ La copie contient … fichier(s) plus récent(s) que l'origine` | La copie a été modifiée après l'origine, ou les disques sont inversés. Récupère ou supprime ces fichiers sur la copie, puis relance. |
+| `⛔ … n'est pas le disque d'origine attendu` (ou `de copie`) | L'identifiant du disque branché ne correspond pas à `UUID_ORIGINE` (ou `UUID_COPIE`). |
+| `⛔ … sont le même disque` | `DISQUE_ORIGINE` et `DISQUE_COPIE` désignent le même disque. |
+| `⚠️ Le disque de copie n'est pas vide et n'a jamais reçu de copie de ce script` | Première copie vers un disque déjà utilisé : ce qui n'existe pas sur l'origine ira dans la corbeille. Tu peux annuler. |
+| `⚠️ Le disque de copie a été rempli à partir d'un autre disque` | La copie vient d'un autre disque d'origine. Tu peux annuler. |
+
+### À savoir
+
+- Seules écritures possibles sans `oui` : quand les deux disques sont déjà identiques, le script peut mettre à jour la carte d'identité de la copie et retirer le témoin d'une copie interrompue.
+- Le script copie tout le disque, sauf les dossiers système et les exclusions. Il n'est pas conçu pour un disque qui contient des sauvegardes Time Machine.
+- Les liens symboliques trouvés sur la copie sont retirés au lancement, comme pour les sauvegardes, et listés dans le fichier « Dernière sauvegarde ».
+
 ## Comment les changements sont détectés
 
 Un fichier est considéré comme **modifié** si sa taille ou sa date de modification diffère de celle de la sauvegarde. C'est la méthode de Time Machine et de rsync : rapide, et fiable pour l'usage courant. Le script conserve la date d'origine de chaque fichier copié, pour que la comparaison suivante reste exacte. Sous Windows, les dates sont comparées à 2 secondes près, parce que les disques exFAT arrondissent les dates.
@@ -401,8 +475,18 @@ Les trois versions ont été testées sur des données d'exemple :
 | macOS 26 Tahoe, macOS 27 | Environnement qui simule les commandes de macOS | Un vrai Mac sous macOS 27 |
 | Ubuntu 26.04 LTS et 26.10 | Vrais outils, vrais points de montage. Outils de base GNU 9.4, uutils 0.8 (Ubuntu 26.04 à sa sortie) et uutils 0.13 (outils Rust, utilisés par Ubuntu 26.10) | Chiffrement LUKS réel (simulé) |
 | Windows 11 26H2 | PowerShell 7.4 et 7.7 sous Linux. Analyse de compatibilité PowerShell 5.1 avec PSScriptAnalyzer : aucun problème | Un vrai PC : BitLocker, lettres de lecteur, blocage de la veille, ouverture du rapport, PowerShell 5.1 en exécution |
+| Copie de disque (macOS) | Environnement qui simule les commandes de macOS : première copie, changements, disques inversés, fichier plus récent sur la copie, mauvais identifiant, même disque, liens, interruption et reprise, fichier « Dernière sauvegarde ». Le disque d'origine n'est jamais modifié. Testé aussi par l'auteur sur un vrai Mac, avec deux disques | — |
 
 Les retours sur un vrai Mac ou un vrai PC Windows sont les bienvenus.
+
+## Historique des versions
+
+| Version | Changements |
+|---|---|
+| 1.0.3 | Nouveau script `copie-disque-a-disque-macOS.sh` : copie d'un disque de sauvegarde vers un second disque (copie N-1), avec vérification du sens de la copie et fichier « Dernière sauvegarde » |
+| 1.0.2 | La corbeille est déverrouillée avant d'être vidée (ACL, verrouillage, lecture seule conservés par la copie d'une sauvegarde iPhone) |
+| 1.0.1 | Les liens symboliques présents dans une sauvegarde (par exemple `node_modules/.bin`) ne bloquent plus le dossier : ils sont retirés au lancement |
+| 1.0.0 | Première version publique : macOS, Linux et Windows |
 
 ## Licence
 
@@ -420,6 +504,10 @@ Each script compares every folder with its backup, shows exactly what is about t
 
 The scripts also handle a synced cloud folder and an unlocked Cryptomator vault, but they adapt to any folders by editing a few lines.
 
+A fourth script, for macOS, then copies that backup drive to a second drive, to keep a spare copy (N-1 copy). It checks that the copy goes in the right direction: an older drive can never overwrite the most recent one. See [Disk-to-disk copy](#disk-to-disk-copy-macos).
+
+**Current version: 1.0.3** ([version history](#version-history)).
+
 **Language note:** the scripts' messages, comments and settings are in French. This section explains everything you need. The main settings are `DISQUE` (backup drive), `NOMS` (names), `SOURCES`, `DESTINATIONS`, `EXCLUSIONS`, `COFFRE` (vault) and `CORBEILLE_NOM` (recycle folder). To start a backup, type `oui` ("yes"); to answer the other questions, type `o` (yes) or `n` (no).
 
 ![HTML report shown before the backup](Exemple%20de%20rapport.png)
@@ -433,8 +521,9 @@ The scripts also handle a synced cloud folder and an unlocked Cryptomator vault,
 | macOS | `sauvegarde-universal-macOS.sh` | zsh | nothing |
 | Linux | `sauvegarde-universal-Linux.sh` | zsh | zsh, if not already there |
 | Windows 10 or 11 | `sauvegarde-universal-Windows.ps1` | PowerShell 5.1 or 7 | nothing (PowerShell 5.1 ships with Windows) |
+| macOS, disk-to-disk copy | `copie-disque-a-disque-macOS.sh` | zsh | nothing |
 
-You only need the file for your system. Behaviour, confirmations, report and recycle folder are the same everywhere.
+For backups, you only need the file for your system. Behaviour, confirmations, report and recycle folder are the same everywhere. The disk-to-disk copy script is optional.
 
 ## What it does
 
@@ -694,6 +783,75 @@ Where the iPhone backup is:
 - **Windows**: made by the Apple Devices app or iTunes, in `%USERPROFILE%\Apple\MobileSync\Backup`. If this folder doesn't exist, the script tries the one used by iTunes downloaded from Apple's website: `%APPDATA%\Apple Computer\MobileSync\Backup`.
 - **Linux**: there is no standard location. A backup is made with `idevicebackup2 backup FOLDER` (package `libimobiledevice-utils`). Put this `FOLDER` in `IPHONE_SOURCE` to enable the step.
 
+## Disk-to-disk copy (macOS)
+
+`copie-disque-a-disque-macOS.sh` makes a second drive identical to your backup drive. This gives you a spare copy (N-1 copy) that you can keep somewhere else. It works like the backup scripts: analysis, HTML report, move detection, recycle folder, progress bar, resume after an interruption and final check. The origin drive is **never changed**.
+
+### Configuration
+
+| Setting | Role |
+|---|---|
+| `DISQUE_ORIGINE` | The most up-to-date drive, which is copied. For example `/Volumes/ORIGIN_DRIVE_NAME`. **To edit** |
+| `DISQUE_COPIE` | The N-1 drive, which receives the copy. Its content becomes identical to the origin's. **To edit** |
+| `UUID_ORIGINE`, `UUID_COPIE` | Optional but recommended: each drive's volume UUID. The script refuses to copy if a plugged-in drive doesn't match, even if it has the right name |
+| `EXCLUSIONS` | Folders of the origin drive not to copy, separated by `;`. By default, the backup scripts' recycle folder |
+| `CORBEILLE_NOM` | Name of the recycle folder on the copy drive (default `_Corbeille de la derniere copie`) |
+| `SEUIL_ALERTE` | Percentage of files removed from the copy above which a warning is shown |
+
+To find a plugged-in drive's volume UUID:
+
+- the script shows it at confirmation 1;
+- in Terminal: `diskutil info "/Volumes/DRIVE_NAME" | grep "Volume UUID"`;
+- in Disk Utility: select the volume, then File > Get Info, "Volume UUID" line.
+
+The UUID changes if the drive is reformatted: update the value then.
+
+### Usage
+
+```zsh
+zsh copie-disque-a-disque-macOS.sh
+```
+
+1. **Confirmation 1, the drives**: the script shows the origin and the copy, their UUID, their encryption and the copy direction (`Origin → Copy`), then asks you to confirm.
+2. **Check 2, the copy direction**: the script compares the dates on both drives and stops if the copy contains anything more recent than the origin (see below).
+3. **Confirmation 3, start**: summary, HTML report, then `oui` to start the copy.
+
+### Copy direction check
+
+Before any change, the script checks that the older drive won't overwrite the most recent one:
+
+1. **The drives**: both must be plugged in and different. If UUIDs are set, they must match.
+2. **The ID card**: at each copy, the script writes a small hidden `.sillage-copie` file at the root of the copy drive. If the drive set as origin carries this file, the drives are swapped: the script stops.
+3. **The dates**: if the copy contains a file more recent than the origin (modified on the copy, or added after the origin's last change), the script stops and lists these files. Nothing is changed.
+
+If you ever want to swap the two drives' roles, first delete the `.sillage-copie` file from the drive that becomes the origin.
+
+### "Dernière sauvegarde" file
+
+After each copy, a dated text file is written at the root of the copy drive, for example `2026-12-06 - Dernière sauvegarde.txt` ("last backup"). It shows:
+
+- the copy date, both drives and the result;
+- the list of added, modified, moved and deleted files, created and removed folders, and any errors.
+
+It replaces the previous copy's file. If there is nothing to copy, it isn't changed: it keeps the date of the last copy that changed something.
+
+### Messages specific to the disk-to-disk copy
+
+| Message | Meaning |
+|---|---|
+| `⛔ Le disque d'origine « … » est lui-même une copie` | The origin drive is itself a copy: the drives seem swapped. Check `DISQUE_ORIGINE` and `DISQUE_COPIE`. |
+| `⛔ La copie contient … fichier(s) plus récent(s) que l'origine` | The copy contains files more recent than the origin: it was changed after the origin, or the drives are swapped. Recover or delete these files on the copy, then run again. |
+| `⛔ … n'est pas le disque d'origine attendu` (or `de copie`) | Not the expected drive: the plugged-in drive's UUID doesn't match `UUID_ORIGINE` (or `UUID_COPIE`). |
+| `⛔ … sont le même disque` | `DISQUE_ORIGINE` and `DISQUE_COPIE` point to the same drive. |
+| `⚠️ Le disque de copie n'est pas vide et n'a jamais reçu de copie de ce script` | First copy to a drive already in use: what doesn't exist on the origin goes to the recycle folder. You can cancel. |
+| `⚠️ Le disque de copie a été rempli à partir d'un autre disque` | The copy came from another origin drive. You can cancel. |
+
+### Good to know
+
+- The only writes possible without `oui`: when both drives are already identical, the script may update the copy's ID card and remove the marker of an interrupted copy.
+- The script copies the whole drive, except system folders and exclusions. It isn't designed for a drive that contains Time Machine backups.
+- Symbolic links found on the copy are removed at start, as for backups, and listed in the "Dernière sauvegarde" file.
+
 ## How changes are detected
 
 A file is considered **modified** if its size or modification date differs from the backup's. This is the method used by Time Machine and rsync: fast, and reliable for everyday use. The script keeps the original date of each copied file, so the next comparison stays accurate. On Windows, dates are compared within 2 seconds, because exFAT drives round dates.
@@ -815,8 +973,18 @@ All three versions were tested on sample data:
 | macOS 26 Tahoe, macOS 27 | An environment that simulates the macOS commands | A real Mac running macOS 27 |
 | Ubuntu 26.04 LTS and 26.10 | Real tools, real mount points. GNU coreutils 9.4, uutils 0.8 (Ubuntu 26.04 at release) and uutils 0.13 (Rust tools used by Ubuntu 26.10) | Real LUKS encryption (simulated) |
 | Windows 11 26H2 | PowerShell 7.4 and 7.7 on Linux. PowerShell 5.1 compatibility analysis with PSScriptAnalyzer: no issues | A real PC: BitLocker, drive letters, sleep blocking, opening the report, running on PowerShell 5.1 |
+| Disk-to-disk copy (macOS) | An environment that simulates the macOS commands: first copy, changes, swapped drives, newer file on the copy, wrong UUID, same drive, links, interruption and resume, "Dernière sauvegarde" file. The origin drive is never changed. Also tested by the author on a real Mac with two drives | — |
 
 Feedback from a real Mac or Windows PC is welcome.
+
+## Version history
+
+| Version | Changes |
+|---|---|
+| 1.0.3 | New `copie-disque-a-disque-macOS.sh` script: copies a backup drive to a second drive (N-1 copy), with copy-direction checks and a "Dernière sauvegarde" file |
+| 1.0.2 | The recycle folder is unlocked before being emptied (ACLs, lock flag and read-only state kept when copying an iPhone backup) |
+| 1.0.1 | Symbolic links found inside a backup (for example `node_modules/.bin`) no longer block the folder: they are removed at start |
+| 1.0.0 | First public release: macOS, Linux and Windows |
 
 ## License
 

@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-macOS.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (macOS). Version 1.0.2 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (macOS). Version 1.0.3 · Licence MIT
 # Incremental backup to an encrypted drive (macOS). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-macOS.sh
