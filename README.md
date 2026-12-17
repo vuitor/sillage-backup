@@ -12,7 +12,7 @@ Les scripts gèrent aussi le cas d'un dossier cloud synchronisé et d'un coffre 
 
 Un quatrième script, pour macOS, copie ensuite ce disque de sauvegarde vers un second disque, pour garder une copie de secours (copie N-1). Il vérifie que la copie se fait dans le bon sens : un disque plus ancien ne peut jamais écraser le plus récent. Voir [Copie d'un disque vers un autre](#copie-dun-disque-vers-un-autre-macos).
 
-**Version actuelle : 1.0.3** ([historique des versions](#historique-des-versions)).
+**Version actuelle : 1.0.4** ([historique des versions](#historique-des-versions)).
 
 ![Exemple de rapport HTML affiché avant la sauvegarde](Exemple%20de%20rapport.png)
 
@@ -22,12 +22,12 @@ Un quatrième script, pour macOS, copie ensuite ce disque de sauvegarde vers un 
 
 | Système | Fichier | Langage | À installer |
 |---|---|---|---|
-| macOS | `sauvegarde-universal-macOS.sh` | zsh | rien |
-| Linux | `sauvegarde-universal-Linux.sh` | zsh | zsh, s'il n'est pas déjà là |
-| Windows 10 ou 11 | `sauvegarde-universal-Windows.ps1` | PowerShell 5.1 ou 7 | rien (PowerShell 5.1 est fourni avec Windows) |
-| macOS, copie d'un disque vers un autre | `copie-disque-a-disque-macOS.sh` | zsh | rien |
+| macOS | [`macOS/sauvegarde-universal-macOS.sh`](macOS/sauvegarde-universal-macOS.sh) | zsh | rien |
+| Linux | [`Linux/sauvegarde-universal-Linux.sh`](Linux/sauvegarde-universal-Linux.sh) | zsh | zsh, s'il n'est pas déjà là |
+| Windows 10 ou 11 | [`Windows/sauvegarde-universal-Windows.ps1`](Windows/sauvegarde-universal-Windows.ps1) | PowerShell 5.1 ou 7 | rien (PowerShell 5.1 est fourni avec Windows) |
+| macOS, copie d'un disque vers un autre | [`macOS/copie-disque-a-disque-macOS.sh`](macOS/copie-disque-a-disque-macOS.sh) | zsh | rien |
 
-Pour la sauvegarde, tu n'as besoin que du fichier de ton système. Le fonctionnement, les confirmations, le rapport et la corbeille sont les mêmes partout. Le script de copie de disque est facultatif.
+Chaque système a son dossier dans le dépôt : `macOS`, `Linux` et `Windows`. Pour la sauvegarde, tu n'as besoin que du fichier de ton système. Le fonctionnement, les confirmations, le rapport et la corbeille sont les mêmes partout. Le script de copie de disque est facultatif.
 
 ## Ce qu'ils font
 
@@ -36,7 +36,7 @@ Pour la sauvegarde, tu n'as besoin que du fichier de ton système. Le fonctionne
 - **Une copie incrémentale** : seuls les fichiers nouveaux ou modifiés sont copiés.
 - **La détection des déplacements et des renommages** : un dossier réorganisé est déplacé sur le disque, pas recopié. Réorganiser 100 Go de photos prend quelques secondes au lieu de plusieurs heures.
 - **Une corbeille de sauvegarde** : les fichiers supprimés et les anciennes versions des fichiers modifiés sont rangés dans un dossier à la racine du disque. Il est vidé au début de la sauvegarde suivante.
-- **Une barre de progression** : pourcentage, volume copié, vitesse en temps réel, volume restant, temps restant estimé et nombre de fichiers.
+- **Une barre de progression** : pourcentage, volume copié, vitesse en temps réel, volume restant, temps restant estimé et nombre de fichiers. En dessous, le chemin du fichier en cours de copie, sur toute la largeur de la fenêtre.
 - **La sauvegarde de l'iPhone en option** : à la fin, le script propose de copier la sauvegarde locale de l'iPhone, après avoir comparé sa date et sa taille avec celle du disque.
 - **La reprise après une interruption** : Ctrl + C, disque débranché, ordinateur éteint… il suffit de relancer le script. Il ne recopie que ce qui manque, et ne vide pas la corbeille tant que la sauvegarde interrompue n'est pas terminée.
 - **Une vérification finale** : chaque dossier est recomparé à sa source après la copie, avec le nombre de fichiers.
@@ -65,7 +65,7 @@ Pour la sauvegarde, tu n'as besoin que du fichier de ton système. Le fonctionne
 
 ## Installation
 
-1. Télécharge le fichier de ton système et range-le où tu veux, par exemple dans ton dossier personnel.
+1. Télécharge le fichier de ton système, dans son dossier du dépôt (`macOS`, `Linux` ou `Windows`), et range-le où tu veux, par exemple dans ton dossier personnel.
 2. Ouvre-le avec un éditeur de texte brut : VS Code, BBEdit, Bloc-notes, gedit… Sous macOS, évite TextEdit : il peut remplacer les guillemets droits `"` par des guillemets typographiques, et le script ne fonctionnerait plus.
 3. Adapte la partie **CONFIGURATION**, en haut du fichier, en suivant la section [Configuration](#configuration) ci-dessous.
 4. Lance le script (voir [Utilisation](#utilisation)). Rien n'est modifié avant que tu tapes `oui` : un premier lancement permet donc de vérifier la configuration sans risque.
@@ -229,7 +229,7 @@ Valeur par défaut de `IPHONE_SOURCE` :
 
 ## Utilisation
 
-**macOS et Linux**, dans le terminal :
+**macOS et Linux**, dans le terminal, depuis le dossier du script :
 
 ```zsh
 zsh sauvegarde-universal-macOS.sh
@@ -289,7 +289,7 @@ Où se trouve la sauvegarde de l'iPhone :
 
 ## Copie d'un disque vers un autre (macOS)
 
-`copie-disque-a-disque-macOS.sh` rend un second disque identique à ton disque de sauvegarde. Tu disposes ainsi d'une copie de secours (copie N-1), que tu peux ranger ailleurs. Il reprend le fonctionnement des scripts de sauvegarde : analyse, rapport HTML, détection des déplacements, corbeille, barre de progression, reprise après interruption et vérification finale. Le disque d'origine n'est **jamais modifié**.
+`copie-disque-a-disque-macOS.sh`, dans le dossier `macOS`, rend un second disque identique à ton disque de sauvegarde. Tu disposes ainsi d'une copie de secours (copie N-1), que tu peux ranger ailleurs. Il reprend le fonctionnement des scripts de sauvegarde : analyse, rapport HTML, détection des déplacements, corbeille, barre de progression, reprise après interruption et vérification finale. Le disque d'origine n'est **jamais modifié**.
 
 ### Configuration
 
@@ -367,6 +367,8 @@ Un fichier est considéré comme **déplacé ou renommé** quand :
 3. son contenu est identique : comparaison complète jusqu'à 2 Mo, sinon comparaison du premier et du dernier mégaoctet.
 
 En cas de doute (plusieurs candidats possibles, ou contenu différent), le fichier est simplement recopié. Un mauvais appariement n'est donc jamais retenu.
+
+Sous macOS, un nom accentué peut être enregistré de deux façons : « é » en un seul caractère, ou « e » suivi d'un accent. macOS les considère comme le même nom, et les scripts macOS aussi : ils comparent les noms sous une forme unique. Un dossier accentué n'est donc jamais vu comme déplacé parce que le disque (HFS+, par exemple) ou un dossier cloud l'enregistre autrement.
 
 ### Dossier renommé ou déplacé
 
@@ -467,6 +469,7 @@ Les trois versions ont été testées sur des données d'exemple :
 
 - première sauvegarde, dossier renommé, fichiers modifiés, supprimés et en lecture seule ;
 - noms avec accents, guillemets et caractères spéciaux, liens symboliques ;
+- noms accentués enregistrés sous deux formes différentes (macOS), sur un disque de test qui reproduit le comportement d'APFS et de HFS+ ;
 - interruption (Ctrl + C et arrêt brutal) puis reprise, sauvegarde iPhone avec reprise ;
 - sécurité : liens plantés dans une sauvegarde (vers un dossier extérieur, et liens de type `node_modules/.bin`), dans le chemin d'une destination et dans la corbeille, nom de fichier contenant des séquences d'échappement, nom de dossier invalide.
 
@@ -483,6 +486,7 @@ Les retours sur un vrai Mac ou un vrai PC Windows sont les bienvenus.
 
 | Version | Changements |
 |---|---|
+| 1.0.4 | macOS : un dossier dont le nom accentué est enregistré sous une autre forme sur le disque (HFS+, dossier cloud) n'est plus vu comme déplacé, puis recopié, à chaque sauvegarde. Scripts de sauvegarde et de copie de disque. Les scripts sont rangés dans un dossier par système : `macOS`, `Linux` et `Windows`. Tous les scripts : le chemin du fichier en cours de copie s'affiche sur sa propre ligne, sous la barre de progression, au lieu d'être tronqué |
 | 1.0.3 | Nouveau script `copie-disque-a-disque-macOS.sh` : copie d'un disque de sauvegarde vers un second disque (copie N-1), avec vérification du sens de la copie et fichier « Dernière sauvegarde » |
 | 1.0.2 | La corbeille est déverrouillée avant d'être vidée (ACL, verrouillage, lecture seule conservés par la copie d'une sauvegarde iPhone) |
 | 1.0.1 | Les liens symboliques présents dans une sauvegarde (par exemple `node_modules/.bin`) ne bloquent plus le dossier : ils sont retirés au lancement |
@@ -506,7 +510,7 @@ The scripts also handle a synced cloud folder and an unlocked Cryptomator vault,
 
 A fourth script, for macOS, then copies that backup drive to a second drive, to keep a spare copy (N-1 copy). It checks that the copy goes in the right direction: an older drive can never overwrite the most recent one. See [Disk-to-disk copy](#disk-to-disk-copy-macos).
 
-**Current version: 1.0.3** ([version history](#version-history)).
+**Current version: 1.0.4** ([version history](#version-history)).
 
 **Language note:** the scripts' messages, comments and settings are in French. This section explains everything you need. The main settings are `DISQUE` (backup drive), `NOMS` (names), `SOURCES`, `DESTINATIONS`, `EXCLUSIONS`, `COFFRE` (vault) and `CORBEILLE_NOM` (recycle folder). To start a backup, type `oui` ("yes"); to answer the other questions, type `o` (yes) or `n` (no).
 
@@ -518,12 +522,12 @@ A fourth script, for macOS, then copies that backup drive to a second drive, to 
 
 | System | File | Language | To install |
 |---|---|---|---|
-| macOS | `sauvegarde-universal-macOS.sh` | zsh | nothing |
-| Linux | `sauvegarde-universal-Linux.sh` | zsh | zsh, if not already there |
-| Windows 10 or 11 | `sauvegarde-universal-Windows.ps1` | PowerShell 5.1 or 7 | nothing (PowerShell 5.1 ships with Windows) |
-| macOS, disk-to-disk copy | `copie-disque-a-disque-macOS.sh` | zsh | nothing |
+| macOS | [`macOS/sauvegarde-universal-macOS.sh`](macOS/sauvegarde-universal-macOS.sh) | zsh | nothing |
+| Linux | [`Linux/sauvegarde-universal-Linux.sh`](Linux/sauvegarde-universal-Linux.sh) | zsh | zsh, if not already there |
+| Windows 10 or 11 | [`Windows/sauvegarde-universal-Windows.ps1`](Windows/sauvegarde-universal-Windows.ps1) | PowerShell 5.1 or 7 | nothing (PowerShell 5.1 ships with Windows) |
+| macOS, disk-to-disk copy | [`macOS/copie-disque-a-disque-macOS.sh`](macOS/copie-disque-a-disque-macOS.sh) | zsh | nothing |
 
-For backups, you only need the file for your system. Behaviour, confirmations, report and recycle folder are the same everywhere. The disk-to-disk copy script is optional.
+Each system has its own folder in the repository: `macOS`, `Linux` and `Windows`. For backups, you only need the file for your system. Behaviour, confirmations, report and recycle folder are the same everywhere. The disk-to-disk copy script is optional.
 
 ## What it does
 
@@ -532,7 +536,7 @@ For backups, you only need the file for your system. Behaviour, confirmations, r
 - **Incremental copy**: only new or modified files are copied.
 - **Move and rename detection**: a reorganised folder is moved on the drive, not copied again. Reorganising 100 GB of photos takes seconds instead of hours.
 - **A backup recycle folder**: deleted files and old versions of modified files are kept in a folder at the root of the drive. It is emptied at the start of the next backup.
-- **A progress bar**: percentage, amount copied, live speed, amount left, estimated time left and file count.
+- **A progress bar**: percentage, amount copied, live speed, amount left, estimated time left and file count. Below it, the path of the file being copied, across the whole window width.
 - **Optional iPhone backup**: at the end, the script offers to copy the iPhone's local backup, after comparing its date and size with the one on the drive.
 - **Resume after an interruption**: Ctrl + C, unplugged drive, computer shut down… just run the script again. It only copies what is missing, and doesn't empty the recycle folder until the interrupted backup is complete.
 - **A final check**: every folder is compared with its source again after the copy, including the file count.
@@ -561,7 +565,7 @@ For backups, you only need the file for your system. Behaviour, confirmations, r
 
 ## Getting started
 
-1. Download the file for your system and put it wherever you like, for example in your home folder.
+1. Download the file for your system, from its folder in the repository (`macOS`, `Linux` or `Windows`), and put it wherever you like, for example in your home folder.
 2. Open it with a plain-text editor: VS Code, BBEdit, Notepad, gedit… On macOS, avoid TextEdit: it may replace straight quotes `"` with curly quotes, and the script would no longer work.
 3. Edit the **CONFIGURATION** part at the top of the file, following [Configuring the scripts](#configuring-the-scripts) below.
 4. Run the script (see [Usage](#usage)). Nothing changes until you type `oui`, so a first run is a safe way to check your settings.
@@ -725,7 +729,7 @@ Default value of `IPHONE_SOURCE`:
 
 ## Usage
 
-**macOS and Linux**, in the terminal:
+**macOS and Linux**, in the terminal, from the script's folder:
 
 ```zsh
 zsh sauvegarde-universal-macOS.sh
@@ -785,7 +789,7 @@ Where the iPhone backup is:
 
 ## Disk-to-disk copy (macOS)
 
-`copie-disque-a-disque-macOS.sh` makes a second drive identical to your backup drive. This gives you a spare copy (N-1 copy) that you can keep somewhere else. It works like the backup scripts: analysis, HTML report, move detection, recycle folder, progress bar, resume after an interruption and final check. The origin drive is **never changed**.
+`copie-disque-a-disque-macOS.sh`, in the `macOS` folder, makes a second drive identical to your backup drive. This gives you a spare copy (N-1 copy) that you can keep somewhere else. It works like the backup scripts: analysis, HTML report, move detection, recycle folder, progress bar, resume after an interruption and final check. The origin drive is **never changed**.
 
 ### Configuration
 
@@ -863,6 +867,8 @@ A file is considered **moved or renamed** when:
 3. its content is identical: full comparison up to 2 MB, otherwise comparison of the first and last megabyte.
 
 When in doubt (several possible matches, or different content), the file is simply copied again. A wrong match is never kept.
+
+On macOS, an accented name can be stored in two ways: "é" as a single character, or "e" followed by an accent. macOS treats them as the same name, and so do the macOS scripts: they compare names in a single form. An accented folder is therefore never seen as moved because the drive (HFS+, for example) or a cloud folder stores it differently.
 
 ### Renamed or moved folder
 
@@ -965,6 +971,7 @@ All three versions were tested on sample data:
 
 - first backup, renamed folder, modified, deleted and read-only files;
 - names with accents, quotes and special characters, symbolic links;
+- accented names stored in two different forms (macOS), on a test drive that reproduces APFS and HFS+ behaviour;
 - interruption (Ctrl + C and hard kill) then resume, iPhone backup with resume;
 - security: links planted in a backup (to an outside folder, and `node_modules/.bin`-style links), in a destination path and in the recycle folder, file name containing escape sequences, invalid folder name.
 
@@ -981,6 +988,7 @@ Feedback from a real Mac or Windows PC is welcome.
 
 | Version | Changes |
 |---|---|
+| 1.0.4 | macOS: a folder whose accented name is stored in another form on the drive (HFS+, cloud folder) is no longer seen as moved, then copied again, at every backup. Backup and disk-to-disk copy scripts. The scripts are now in one folder per system: `macOS`, `Linux` and `Windows`. All scripts: the path of the file being copied now has its own line below the progress bar, instead of being cut short |
 | 1.0.3 | New `copie-disque-a-disque-macOS.sh` script: copies a backup drive to a second drive (N-1 copy), with copy-direction checks and a "Dernière sauvegarde" file |
 | 1.0.2 | The recycle folder is unlocked before being emptied (ACLs, lock flag and read-only state kept when copying an iPhone backup) |
 | 1.0.1 | Symbolic links found inside a backup (for example `node_modules/.bin`) no longer block the folder: they are removed at start |

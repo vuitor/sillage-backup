@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-Linux.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.3 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.4 · Licence MIT
 # Incremental backup to an encrypted drive (Linux). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-Linux.sh
@@ -369,8 +369,12 @@ HTML
 # Variables partagées par la barre : TOTAL (octets à copier), FAIT (octets déjà copiés), IC / NBC (numéro du fichier / nombre de fichiers), T1 (heure de début).
 typeset -i VITESSE=0 V_O=0; typeset -F V_T=0 T1=0
 LARGEUR=$(tput cols 2>/dev/null); [[ $LARGEUR == <-> ]] || LARGEUR=80
+trap 'LARGEUR=$(tput cols 2>/dev/null); [[ $LARGEUR == <-> ]] || LARGEUR=80' WINCH   # fenêtre redimensionnée pendant la copie
 
-# Barre : pourcentage, volume copié / total, vitesse actuelle, volume restant, temps restant estimé (d'après la vitesse moyenne), n° du fichier. Raccourcie à la largeur de la fenêtre.
+# Barre sur deux lignes, raccourcies à la largeur de la fenêtre :
+#   1. pourcentage, volume copié / total, vitesse actuelle, volume restant, temps restant estimé (d'après la vitesse moyenne), n° du fichier ;
+#   2. le chemin du fichier en cours, sur toute la largeur (raccourci par le début s'il est trop long, pour garder le nom du fichier).
+# Sans NOM, la barre est terminée : la 2e ligne est effacée et le curseur reste à son début.
 barre() {  # barre OCTETS_DU_FICHIER_EN_COURS NOM
   local -i cur=$(( FAIT + $1 )) pct=0 w=20 n
   (( TOTAL > 0 )) && pct=$(( cur * 100 / TOTAL )); (( pct > 100 )) && pct=100
@@ -383,21 +387,22 @@ barre() {  # barre OCTETS_DU_FICHIER_EN_COURS NOM
   local -i copie=$(( cur - ${DEJA:-0} ))
   (( copie > 0 && el > 3 )) && info="$info · reste $(taille $(( TOTAL - cur ))) ~$(duree $(( (TOTAL - cur) * el / copie )))"
   repeat $n plein+="█"; repeat $(( w - n )) vide+="░"
-  # Seul le nom du fichier est raccourci, pour que la ligne tienne dans la fenêtre.
-  ligne=" $pct %  $(taille $cur) / $(taille $TOTAL)$info  ($IC/$NBC)"
-  local nom=${2//[[:cntrl:]]/?} place=$(( LARGEUR - w - 6 - ${#ligne} ))
-  if (( place < 4 )); then nom=""; elif (( ${#nom} > place )); then nom="${nom[1,$(( place - 1 ))]}…"; fi
-  printf '\r\033[K  [%s%s]%s  %s' "$plein" "$vide" "$ligne" "$nom"
+  ligne="  [$plein$vide] $pct %  $(taille $cur) / $(taille $TOTAL)$info  ($IC/$NBC)"
+  (( ${#ligne} >= LARGEUR )) && ligne=${ligne[1,$(( LARGEUR - 1 ))]}
+  local nom=${2//[[:cntrl:]]/?}; local -i place=$(( LARGEUR - 5 ))
+  (( place > 1 && ${#nom} > place )) && nom="…${nom[-$(( place - 1 )),-1]}"
+  printf '\r\033[K%s\n\033[K' "$ligne"
+  [[ -n $2 ]] && printf '    %s\033[1A\r' "$nom"   # puis retour au début de la 1re ligne
 }
 
 # Copie un fichier en conservant sa date (indispensable pour la comparaison suivante).
 # Les gros fichiers (plus de 50 Mo) sont copiés en arrière-plan pour faire avancer la barre pendant la copie. En cas d'échec, nouvel essai sans les attributs étendus (utile pour certains volumes : disques FAT ou exFAT, coffre Cryptomator).
-copier_un() {  # copier_un SOURCE CIBLE TAILLE
+copier_un() {  # copier_un SOURCE CIBLE TAILLE [NOM AFFICHÉ]
   local rc
   rm -f "$2"; FICHIER_TMP=$2
   if (( $3 > 50000000 )); then
     cp -p "$1" "$2" 2>>"$TMP/cp.err" & CP_PID=$!
-    while kill -0 $CP_PID 2>/dev/null; do barre $(stat -c %s "$2" 2>/dev/null || print 0) "${1:t}"; sleep 0.4; done
+    while kill -0 $CP_PID 2>/dev/null; do barre $(stat -c %s "$2" 2>/dev/null || print 0) "${4:-${1:t}}"; sleep 0.4; done
     wait $CP_PID; rc=$?; CP_PID=""
   else cp -p "$1" "$2" 2>>"$TMP/cp.err"; rc=$?; fi
   if (( rc != 0 )); then rm -f "$2"; cp --preserve=timestamps "$1" "$2" 2>>"$TMP/cp.err"; rc=$?; fi   # date seule (disques FAT, exFAT…)
@@ -467,15 +472,15 @@ copier_dossier() {  # copier_dossier SOURCE CIBLE
     d=${p:h}; [[ $p != */* ]] && d=.
     if (( sz > 50000000 )); then
       vider_lot "$src" "$dst"
-      copier_un "$src/$p" "$dst/$p" $sz || ERR_IPHONE+=("$p")
-      (( FAIT += sz )); barre 0 "${p:t}"
+      copier_un "$src/$p" "$dst/$p" $sz "$p" || ERR_IPHONE+=("$p")
+      (( FAIT += sz )); barre 0 "$p"
     else
       [[ $d != $LOT_DIR ]] && vider_lot "$src" "$dst"
       LOT_DIR=$d; LOT+=("$src/$p"); (( LOT_OCT += sz ))
       (( ${#LOT} >= 400 || LOT_OCT >= 100000000 )) && vider_lot "$src" "$dst"
     fi
   done < "$TMP/iphone.liste"
-  vider_lot "$src" "$dst"; barre 0 ""; print ""; DEJA=0
+  vider_lot "$src" "$dst"; barre 0 ""; DEJA=0
 }
 
 etape_iphone() {
@@ -900,17 +905,17 @@ if (( NBC > 0 )); then
   T1=$EPOCHREALTIME; V_T=$T1; V_O=0; VITESSE=0
   while IFS=$SEP read -r i t sz p; do
     (( ++IC )); src=${SOURCES[i]}; dst="$DISQUE/${DESTINATIONS[i]}"
-    barre 0 "${p:t}"
+    barre 0 "${NOMS[i]}/$p"
     tmpf="$dst/${p:h}/.~sauv-${p:t}"; [[ $p != */* ]] && tmpf="$dst/.~sauv-$p"
     if ! mkdir -p "${tmpf:h}" 2>/dev/null; then ERREURS+=("${NOMS[i]} : dossier impossible à créer pour $p")
-    elif ! copier_un "$src/$p" "$tmpf" $sz; then ERREURS+=("${NOMS[i]} : copie impossible de $p")
+    elif ! copier_un "$src/$p" "$tmpf" $sz "${NOMS[i]}/$p"; then ERREURS+=("${NOMS[i]} : copie impossible de $p")
     else
       if [[ -e "$dst/$p" ]]; then vers_corbeille "${NOMS[i]}" "$dst" "$p" "ancienne version" || { rm -f "$tmpf"; ERREURS+=("${NOMS[i]} : ancienne version impossible à retirer : $p"); (( FAIT += sz )); continue; }; fi
       mv "$tmpf" "$dst/$p" && (( ++NB_COP )) || ERREURS+=("${NOMS[i]} : copie impossible de $p")
     fi
     (( FAIT += sz ))
   done < "$TMP/copies"
-  barre 0 ""; print ""
+  barre 0 ""
 fi
 
 # 3) Dossiers vides : création et retrait (les plus profonds d'abord).

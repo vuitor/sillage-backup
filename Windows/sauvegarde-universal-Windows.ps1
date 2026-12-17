@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 #
 # Sillage backup – sauvegarde-universal-Windows.ps1
-# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.3 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.4 · Licence MIT
 # Incremental backup to an encrypted drive (Windows). Documentation in French and English: README.md
 #
 # Lancement, dans PowerShell, depuis le dossier du script (première ligne : PowerShell 5.1, seconde : PowerShell 7) :
@@ -548,7 +548,10 @@ $script:CHRONO = [Diagnostics.Stopwatch]::new(); $script:V_T = 0.0; $script:V_O 
 try { $LARGEUR = [Console]::WindowWidth } catch { $LARGEUR = 0 }
 if ($LARGEUR -lt 40) { $LARGEUR = 80 }
 
-# Barre : pourcentage, volume copié / total, vitesse actuelle, volume restant, temps restant estimé (d'après la vitesse moyenne), n° du fichier. Raccourcie à la largeur de la fenêtre.
+# Barre sur deux lignes, raccourcies à la largeur de la fenêtre :
+#   1. pourcentage, volume copié / total, vitesse actuelle, volume restant, temps restant estimé (d'après la vitesse moyenne), n° du fichier ;
+#   2. le chemin du fichier en cours, sur toute la largeur (raccourci par le début s'il est trop long, pour garder le nom du fichier).
+# Sans nom, la barre est terminée : la 2e ligne est effacée et le curseur reste à son début.
 function Barre([long]$encours, [string]$nom, [switch]$force) {
   $now = $script:CHRONO.Elapsed.TotalSeconds
   if (-not $force -and $now - $script:DERNIER -lt 0.25) { return }   # pas plus de 4 affichages par seconde
@@ -562,23 +565,27 @@ function Barre([long]$encours, [string]$nom, [switch]$force) {
   $copie = $cur - $script:DEJA
   if ($copie -gt 0 -and $now -gt 3) { $info += " · reste $(Taille ($script:TOTAL - $cur)) ~$(Duree (($script:TOTAL - $cur) * $now / $copie))" }
   $ligne = " $pct %  $(Taille $cur) / $(Taille $script:TOTAL)$info  ($($script:IC)/$($script:NBC))"
-  $place = $LARGEUR - $w - 7 - $ligne.Length
-  if ($place -lt 4) { $nom = '' } elseif ($nom.Length -gt $place) { $nom = $nom.Substring(0, $place - 1) + '…' }
-  $texte = "  [" + ('█' * $n) + ('░' * ($w - $n)) + "]$ligne  $(Propre $nom)"
-  [Console]::Write("`r" + $texte.PadRight($LARGEUR - 1))
+  try { $l = [Console]::WindowWidth } catch { $l = 0 }   # relue à chaque fois : la fenêtre peut être redimensionnée pendant la copie
+  if ($l -lt 40) { $l = $LARGEUR }
+  $texte = "  [" + ('█' * $n) + ('░' * ($w - $n)) + "]$ligne"
+  if ($texte.Length -ge $l) { $texte = $texte.Substring(0, $l - 1) }
+  $nom = Propre $nom; $place = $l - 5
+  if ($nom.Length -gt $place) { $nom = '…' + $nom.Substring($nom.Length - ($place - 1)) }
+  [Console]::Write("`r" + $texte.PadRight($l - 1) + "`n" + ('    ' + $nom).PadRight($l - 1) + "`r")
+  if ($nom) { try { [Console]::SetCursorPosition(0, [Console]::CursorTop - 1) } catch {} }   # retour au début de la 1re ligne
 }
 
 # Copie un fichier en conservant sa date (indispensable pour la comparaison suivante).
 # Les gros fichiers (plus de 50 Mo) sont copiés par morceaux, pour faire avancer la barre.
 # En cas d'échec, le fichier incomplet est supprimé.
-function CopierUn([string]$src, [string]$dst, [long]$sz) {
+function CopierUn([string]$src, [string]$dst, [long]$sz, [string]$aff = '') {   # aff : chemin affiché sous la barre
   $script:FichierTmp = $dst
   try {
     SupprimerFichier $dst
     if ($sz -gt $GROS) {
       $in = [IO.File]::OpenRead($src); $out = [IO.File]::Create($dst)
       try {
-        $buf = New-Object byte[] 4194304; $fait = [long]0; $nom = [IO.Path]::GetFileName($src)
+        $buf = New-Object byte[] 4194304; $fait = [long]0; $nom = $aff; if (-not $nom) { $nom = [IO.Path]::GetFileName($src) }
         while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) { $out.Write($buf, 0, $n); $fait += $n; Barre $fait $nom }
       } finally { $in.Dispose(); $out.Dispose() }
     } else { [IO.File]::Copy($src, $dst, $true) }
@@ -651,13 +658,13 @@ function CopierDossier([string]$src, [string]$dst) {
   $script:DEJA = $script:FAIT; $script:CHRONO.Restart(); $script:V_T = 0.0; $script:V_O = $script:FAIT; $script:VITESSE = 0; $script:DERNIER = -1.0
   foreach ($p in $aCopier) {
     $script:IC++; $sz = $S[$p][0]
-    Barre 0 (NomSeul $p)
+    Barre 0 $p
     $cible = Joindre $dst $p
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($cible))
-    if (-not (CopierUn (Joindre $src $p) $cible $sz)) { [void]$script:ERR_IPHONE.Add($p) }
+    if (-not (CopierUn (Joindre $src $p) $cible $sz $p)) { [void]$script:ERR_IPHONE.Add($p) }
     $script:FAIT += $sz
   }
-  Barre 0 '' -force; Ecrit ''; $script:DEJA = [long]0
+  Barre 0 '' -force; $script:DEJA = [long]0
 }
 
 function EtapeIphone {
@@ -1100,11 +1107,11 @@ try {
     foreach ($c in $COPIES) {
       $i = $c[0]; $sz = [long]$c[2]; $p = $c[3]; $script:IC++
       $src = $SOURCES[$i]; $dst = Joindre $DISQUE $DESTINATIONS[$i]
-      Barre 0 (NomSeul $p)
+      Barre 0 "$($NOMS[$i])$DS$p"
       $final = Joindre $dst $p
       $tmpf = Joindre ([IO.Path]::GetDirectoryName($final)) ('.~sauv-' + (NomSeul $p))
       try { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($final)) } catch { $ERREURS.Add("$($NOMS[$i]) : dossier impossible à créer pour $p"); $script:FAIT += $sz; continue }
-      if (-not (CopierUn (Joindre $src $p) $tmpf $sz)) { $ERREURS.Add("$($NOMS[$i]) : copie impossible de $p") }
+      if (-not (CopierUn (Joindre $src $p) $tmpf $sz "$($NOMS[$i])$DS$p")) { $ERREURS.Add("$($NOMS[$i]) : copie impossible de $p") }
       else {
         if ([IO.File]::Exists($final) -and -not (VersCorbeille $NOMS[$i] $dst $p 'ancienne version')) {
           SupprimerFichier $tmpf; $ERREURS.Add("$($NOMS[$i]) : ancienne version impossible à retirer : $p"); $script:FAIT += $sz; continue
@@ -1113,7 +1120,7 @@ try {
       }
       $script:FAIT += $sz
     }
-    Barre 0 '' -force; Ecrit ''
+    Barre 0 '' -force
   }
 
   # 3) Dossiers vides : création et retrait (les plus profonds d'abord).
