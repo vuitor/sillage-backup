@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-Linux.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.4 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.5 · Licence MIT
 # Incremental backup to an encrypted drive (Linux). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-Linux.sh
@@ -154,6 +154,23 @@ monte()  { mountpoint -q -- "$1" 2>/dev/null; }          # un volume est monté 
 
 # Rend un dossier supprimable : cp -p conserve les droits des fichiers d'origine (un dossier en lecture seule, par exemple), ce qui empêcherait rm de les effacer. On redonne le droit d'écriture. Les liens symboliques ne sont pas suivis.
 deverrouiller() { chmod -R u+w "$1" 2>/dev/null; return 0; }
+
+# Supprime un dossier (corbeille, ancienne sauvegarde iPhone), en 3 essais espacés de 2 secondes. Le Finder ou Spotlight peuvent recréer un fichier caché (.DS_Store, par exemple) dans un dossier ouvert pendant sa suppression : rm échoue alors avec « Directory not empty », et un nouvel essai suffit. En cas d'échec, la cause est dans $TMP/rm.err.
+supprimer() {  # supprimer DOSSIER
+  local n
+  for n in 1 2 3; do
+    deverrouiller "$1"
+    rm -rf "$1" 2>"$TMP/rm.err" && return 0
+    (( n < 3 )) && sleep 2
+  done
+  return 1
+}
+# Message d'échec : la 1re erreur de rm et ce qui reste dans le dossier (l'élément le plus profond d'abord, souvent le fichier en cause).
+echec_suppression() {  # echec_suppression DOSSIER
+  local reste=$(find "$1" -mindepth 1 -depth 2>/dev/null | head -1) nb=$(find "$1" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')
+  print -r -- "  Détail : $(propre "$(head -1 "$TMP/rm.err")")"
+  [[ -n $reste ]] && print -r -- "  Reste : $(propre "${reste#$1/}")$( (( nb > 1 )) && print -r -- " et $(( nb - 1 )) autre(s) élément(s)")"
+}
 
 # Témoins d'opération en cours : un fichier caché dans la corbeille, posé au début d'une opération et retiré à la fin. S'il est encore là au lancement suivant, c'est que l'opération a été interrompue (Ctrl + C, disque débranché, coupure…) : la corbeille n'est alors PAS vidée, pour ne rien perdre de ce qui y avait déjà été mis.
 marque_pose()   { mkdir -p "$CORBEILLE" && : > "$CORBEILLE/.en_cours_$1"; }   # dossiers | iphone
@@ -545,7 +562,7 @@ etape_iphone() {
           print -r -- "ancienne sauvegarde iPhone ($(date_lisible $dd)) : ${corb#$CORBEILLE/}" >> "$CORBEILLE/_Journal.txt"
         else erreur "L'ancienne sauvegarde n'a pas pu être mise à la corbeille : rien d'autre n'a été fait."; code=1; continue; fi
       else
-        [[ $ancien == "$cible/"?* ]] && { deverrouiller "$ancien"; rm -rf "$ancien"; }
+        [[ $ancien == "$cible/"?* ]] && supprimer "$ancien"
         [[ -e $ancien ]] && { erreur "L'ancienne sauvegarde n'a pas pu être supprimée : rien d'autre n'a été fait."; code=1; continue; }
         ok "Ancienne sauvegarde supprimée."
       fi
@@ -756,7 +773,7 @@ for i in {1..$NP}; do
     ACTIF[i]=0; continue
   fi
   e=$(grep -c . "$TMP/s$i.err"); (( e )) && AVERT+=("${NOMS[i]} : $e élément(s) illisible(s) ignoré(s), par ex. $(head -1 "$TMP/s$i.err")")
-  e=$(grep -c . "$TMP/s$i.l"); (( e )) && AVERT+=("${NOMS[i]} : $e lien(s) symbolique(s) ignoré(s)")
+  e=$(grep -c . "$TMP/s$i.l"); (( e )) && AVERT+=("${NOMS[i]} : $e lien(s) symbolique(s) ignoré(s), par ex. $(head -1 "$TMP/s$i.l")")
   e=$(<"$TMP/s$i.nl"); (( e )) && AVERT+=("${NOMS[i]} : $e élément(s) dont le nom contient un retour à la ligne, ignoré(s) : renomme-les pour les sauvegarder")
   e=$(awk -F"$SEP" '$3 ~ /(^|\/)vault\.cryptomator$/' "$TMP/s$i.f" | head -1)
   [[ -n $e ]] && AVERT+=("${NOMS[i]} : un coffre Cryptomator chiffré sera copié tel quel (${${e##*$SEP}%/vault.cryptomator}). Ajoute-le aux EXCLUSIONS si ce n'est pas voulu.")
@@ -851,8 +868,7 @@ if (( REPRISE )); then
 elif [[ -d $CORBEILLE ]]; then
   print -r -- "Vidage de la corbeille précédente…"
   [[ $CORBEILLE == "$DISQUE/"?* && $CORBEILLE != */.. ]] || { erreur "Chemin de corbeille inattendu : $CORBEILLE"; exit 1; }
-  deverrouiller "$CORBEILLE"
-  rm -rf "$CORBEILLE" 2>"$TMP/rm.err" || { erreur "Impossible de vider la corbeille : $CORBEILLE ($(propre "$(tail -1 "$TMP/rm.err")"))"; print -r -- "  Supprime-la toi-même dans le Finder (Mettre à la corbeille), puis relance le script."; exit 1; }
+  supprimer "$CORBEILLE" || { erreur "Impossible de vider la corbeille : $CORBEILLE"; echec_suppression "$CORBEILLE"; print -r -- "  Supprime-la toi-même dans ton gestionnaire de fichiers, puis relance le script."; exit 1; }
 fi
 mkdir -p "$CORBEILLE" || { erreur "Impossible de créer la corbeille : $CORBEILLE"; exit 1; }
 (( REPRISE )) || print -r -- "Sauvegarde du $(date '+%Y-%m-%d %H:%M') – fichiers retirés de la sauvegarde (vidé à la prochaine exécution)" > "$CORBEILLE/_Journal.txt"

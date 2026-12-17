@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – copie-disque-a-disque-macOS.sh
-# Copie d'un disque dur vers un autre (copie N-1), avec vérification du sens de la copie (macOS). Version 1.0.4 · Licence MIT
+# Copie d'un disque dur vers un autre (copie N-1), avec vérification du sens de la copie (macOS). Version 1.0.5 · Licence MIT
 # Disk-to-disk copy (N-1 copy) with copy-direction checks (macOS). Documentation in French and English: README.md
 #
 # Lancement :  zsh copie-disque-a-disque-macOS.sh
@@ -132,8 +132,25 @@ duree()  { local s=${1%.*}; (( s < 60 )) && { print -r -- "${s} s"; return; }
 dans()   { [[ "$1/" == "$2/"* ]]; }                       # dans A B : A est B ou se trouve dans B
 monte()  { mount | grep -qF " on $1 ("; }                 # un volume est monté sur ce chemin
 
-# Rend un dossier supprimable : cp -p conserve les ACL (par exemple « interdire la suppression ») et le verrouillage (uchg) des fichiers d'origine, comme ceux d'une sauvegarde iPhone, ce qui empêcherait rm de les effacer. On les retire, et on redonne le droit d'écriture. Les liens symboliques ne sont pas suivis.
-deverrouiller() { chflags -R nouchg "$1" 2>/dev/null; chmod -R -N "$1" 2>/dev/null; chmod -R u+w "$1" 2>/dev/null; return 0; }   # le verrouillage d'abord : il bloque aussi chmod
+# Rend un dossier supprimable : cp -p conserve les ACL (par exemple « interdire la suppression ») et le verrouillage (uchg, uappnd) des fichiers d'origine, comme ceux d'une sauvegarde iPhone, ce qui empêcherait rm de les effacer. On les retire, et on redonne le droit d'écriture. Les liens symboliques ne sont pas suivis.
+deverrouiller() { chflags -R nouchg,nouappnd "$1" 2>/dev/null; chmod -R -N "$1" 2>/dev/null; chmod -R u+w "$1" 2>/dev/null; return 0; }   # le verrouillage d'abord : il bloque aussi chmod
+
+# Supprime un dossier (corbeille, ancienne sauvegarde iPhone), en 3 essais espacés de 2 secondes. Le Finder ou Spotlight peuvent recréer un fichier caché (.DS_Store, par exemple) dans un dossier ouvert pendant sa suppression : rm échoue alors avec « Directory not empty », et un nouvel essai suffit. En cas d'échec, la cause est dans $TMP/rm.err.
+supprimer() {  # supprimer DOSSIER
+  local n
+  for n in 1 2 3; do
+    deverrouiller "$1"
+    rm -rf "$1" 2>"$TMP/rm.err" && return 0
+    (( n < 3 )) && sleep 2
+  done
+  return 1
+}
+# Message d'échec : la 1re erreur de rm et ce qui reste dans le dossier (l'élément le plus profond d'abord, souvent le fichier en cause).
+echec_suppression() {  # echec_suppression DOSSIER
+  local reste=$(find "$1" -mindepth 1 -depth 2>/dev/null | head -1) nb=$(find "$1" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')
+  print -r -- "  Détail : $(propre "$(head -1 "$TMP/rm.err")")"
+  [[ -n $reste ]] && print -r -- "  Reste : $(propre "${reste#$1/}")$( (( nb > 1 )) && print -r -- " et $(( nb - 1 )) autre(s) élément(s)")"
+}
 
 # Témoins d'opération en cours : un fichier caché dans la corbeille, posé au début d'une opération et retiré à la fin. S'il est encore là au lancement suivant, c'est que l'opération a été interrompue (Ctrl + C, disque débranché, coupure…) : la corbeille n'est alors PAS vidée, pour ne rien perdre de ce qui y avait déjà été mis.
 marque_pose()   { mkdir -p "$CORBEILLE" && : > "$CORBEILLE/.en_cours_$1"; }   # dossiers | iphone
@@ -539,7 +556,7 @@ if (( ns == 0 && nd > 0 )); then
 fi
 (( NL )) && AVERT+=("$(nombre $NL) lien(s) symbolique(s) sur la copie, retiré(s) au lancement (par ex. $(head -1 "$TMP/d1.l")). Leur cible est notée dans le journal de la corbeille.")
 e=$(grep -c . "$TMP/s1.err"); (( e )) && AVERT+=("Origine : $e élément(s) illisible(s) ignoré(s), par ex. $(head -1 "$TMP/s1.err")")
-e=$(grep -c . "$TMP/s1.l"); (( e )) && AVERT+=("Origine : $e lien(s) symbolique(s) ignoré(s)")
+e=$(grep -c . "$TMP/s1.l"); (( e )) && AVERT+=("Origine : $e lien(s) symbolique(s) ignoré(s), par ex. $(head -1 "$TMP/s1.l")")
 e=$(<"$TMP/s1.nl"); (( e )) && AVERT+=("Origine : $e élément(s) dont le nom contient un retour à la ligne, ignoré(s)")
 
 # ─────────────── Vérification 2 : le sens de la copie ───────────────
@@ -641,8 +658,7 @@ if (( REPRISE )); then
 elif [[ -d $CORBEILLE ]]; then
   print -r -- "Vidage de la corbeille précédente…"
   [[ $CORBEILLE == "$DISQUE_COPIE/"?* && $CORBEILLE != */.. ]] || { erreur "Chemin de corbeille inattendu : $CORBEILLE"; exit 1; }
-  deverrouiller "$CORBEILLE"
-  rm -rf "$CORBEILLE" 2>"$TMP/rm.err" || { erreur "Impossible de vider la corbeille : $CORBEILLE ($(propre "$(tail -1 "$TMP/rm.err")"))"; print -r -- "  Supprime-la toi-même dans le Finder (Mettre à la corbeille), puis relance le script."; exit 1; }
+  supprimer "$CORBEILLE" || { erreur "Impossible de vider la corbeille : $CORBEILLE"; echec_suppression "$CORBEILLE"; print -r -- "  Supprime-la toi-même dans le Finder (Mettre à la corbeille), puis relance le script."; exit 1; }
 fi
 mkdir -p "$CORBEILLE" || { erreur "Impossible de créer la corbeille : $CORBEILLE"; exit 1; }
 (( REPRISE )) || print -r -- "Copie du $(date '+%Y-%m-%d %H:%M') depuis « ${DISQUE_ORIGINE:t} » – fichiers retirés de la copie (vidé à la copie suivante)" > "$CORBEILLE/_Journal.txt"

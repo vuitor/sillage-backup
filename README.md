@@ -12,7 +12,7 @@ Les scripts gèrent aussi le cas d'un dossier cloud synchronisé et d'un coffre 
 
 Un quatrième script, pour macOS, copie ensuite ce disque de sauvegarde vers un second disque, pour garder une copie de secours (copie N-1). Il vérifie que la copie se fait dans le bon sens : un disque plus ancien ne peut jamais écraser le plus récent. Voir [Copie d'un disque vers un autre](#copie-dun-disque-vers-un-autre-macos).
 
-**Version actuelle : 1.0.4** ([historique des versions](#historique-des-versions)).
+**Version actuelle : 1.0.5** ([historique des versions](#historique-des-versions)).
 
 ![Exemple de rapport HTML affiché avant la sauvegarde](Exemple%20de%20rapport.png)
 
@@ -441,6 +441,7 @@ Conseils :
 | `⛔ … la source est vide alors que la sauvegarde contient …` | Ce dossier est ignoré par sécurité. Vérifie la source. |
 | `⚠️ … % des fichiers de la sauvegarde seraient retirés` | Vérifie que la source est complète avant de taper `oui`. |
 | `⛔ Espace insuffisant` | Libère de la place sur le disque. |
+| `⛔ Impossible de vider la corbeille` | Un fichier a bloqué la suppression, même après 3 essais. La ligne « Reste » indique lequel. Ferme les fenêtres ouvertes sur la corbeille, supprime-la toi-même, puis relance le script. |
 | `⚠️ … élément(s) illisible(s) ignoré(s)` | Un problème d'autorisations. Sous macOS, vérifie l'accès de Terminal dans Réglages Système > Confidentialité et sécurité. |
 | `⚠️ … différence(s) entre la source et la sauvegarde` | Des fichiers ont changé pendant la copie : relance le script. |
 | `⛔ Impossible de lire …/MobileSync/Backup` | Dossier absent ou accès refusé. Sous macOS, donne l'« Accès complet au disque » à Terminal. |
@@ -486,6 +487,7 @@ Les retours sur un vrai Mac ou un vrai PC Windows sont les bienvenus.
 
 | Version | Changements |
 |---|---|
+| 1.0.5 | Le vidage de la corbeille est retenté jusqu'à 3 fois : le Finder ou Spotlight peut recréer un fichier caché pendant la suppression (erreur « Directory not empty »). En cas d'échec, le message indique ce qui reste. L'alerte sur les liens symboliques donne un exemple de chemin |
 | 1.0.4 | macOS : un dossier dont le nom accentué est enregistré sous une autre forme sur le disque (HFS+, dossier cloud) n'est plus vu comme déplacé, puis recopié, à chaque sauvegarde. Scripts de sauvegarde et de copie de disque. Les scripts sont rangés dans un dossier par système : `macOS`, `Linux` et `Windows`. Tous les scripts : le chemin du fichier en cours de copie s'affiche sur sa propre ligne, sous la barre de progression, au lieu d'être tronqué |
 | 1.0.3 | Nouveau script `copie-disque-a-disque-macOS.sh` : copie d'un disque de sauvegarde vers un second disque (copie N-1), avec vérification du sens de la copie et fichier « Dernière sauvegarde » |
 | 1.0.2 | La corbeille est déverrouillée avant d'être vidée (ACL, verrouillage, lecture seule conservés par la copie d'une sauvegarde iPhone) |
@@ -510,7 +512,7 @@ The scripts also handle a synced cloud folder and an unlocked Cryptomator vault,
 
 A fourth script, for macOS, then copies that backup drive to a second drive, to keep a spare copy (N-1 copy). It checks that the copy goes in the right direction: an older drive can never overwrite the most recent one. See [Disk-to-disk copy](#disk-to-disk-copy-macos).
 
-**Current version: 1.0.4** ([version history](#version-history)).
+**Current version: 1.0.5** ([version history](#version-history)).
 
 **Language note:** the scripts' messages, comments and settings are in French. This section explains everything you need. The main settings are `DISQUE` (backup drive), `NOMS` (names), `SOURCES`, `DESTINATIONS`, `EXCLUSIONS`, `COFFRE` (vault) and `CORBEILLE_NOM` (recycle folder). To start a backup, type `oui` ("yes"); to answer the other questions, type `o` (yes) or `n` (no).
 
@@ -943,6 +945,7 @@ The messages are in French. Here is what they mean:
 | `⛔ … la source est vide alors que la sauvegarde contient …` | The source is empty but the backup isn't: this folder is skipped for safety. Check the source. |
 | `⚠️ … % des fichiers de la sauvegarde seraient retirés` | …% of the backup's files would be removed: check the source is complete before typing `oui`. |
 | `⛔ Espace insuffisant` | Not enough space: free some space on the drive. |
+| `⛔ Impossible de vider la corbeille` | Can't empty the recycle folder: a file blocked the deletion, even after 3 attempts. The « Reste » ("left") line shows which one. Close any window open on the recycle folder, delete it yourself, then run the script again. |
 | `⚠️ … élément(s) illisible(s) ignoré(s)` | Unreadable items skipped: a permissions problem. On macOS, check Terminal's access in System Settings > Privacy & Security. |
 | `⚠️ … différence(s) entre la source et la sauvegarde` | Differences between source and backup: files changed during the copy, run the script again. |
 | `⛔ Impossible de lire …/MobileSync/Backup` | Can't read the iPhone backup folder: missing folder or access denied. On macOS, give Terminal "Full Disk Access". |
@@ -988,6 +991,7 @@ Feedback from a real Mac or Windows PC is welcome.
 
 | Version | Changes |
 |---|---|
+| 1.0.5 | Emptying the recycle folder is retried up to 3 times: the Finder or Spotlight may recreate a hidden file during the deletion ("Directory not empty" error). On failure, the message shows what is left. The symbolic link warning gives an example path |
 | 1.0.4 | macOS: a folder whose accented name is stored in another form on the drive (HFS+, cloud folder) is no longer seen as moved, then copied again, at every backup. Backup and disk-to-disk copy scripts. The scripts are now in one folder per system: `macOS`, `Linux` and `Windows`. All scripts: the path of the file being copied now has its own line below the progress bar, instead of being cut short |
 | 1.0.3 | New `copie-disque-a-disque-macOS.sh` script: copies a backup drive to a second drive (N-1 copy), with copy-direction checks and a "Dernière sauvegarde" file |
 | 1.0.2 | The recycle folder is unlocked before being emptied (ACLs, lock flag and read-only state kept when copying an iPhone backup) |
