@@ -12,7 +12,7 @@ Les scripts gèrent aussi le cas d'un dossier cloud synchronisé et d'un coffre 
 
 Un quatrième script, pour macOS, copie ensuite ce disque de sauvegarde vers un second disque, pour garder une copie de secours (copie N-1). Il vérifie que la copie se fait dans le bon sens : un disque plus ancien ne peut jamais écraser le plus récent. Voir [Copie d'un disque vers un autre](#copie-dun-disque-vers-un-autre-macos).
 
-**Version actuelle : 1.0.6** ([historique des versions](#historique-des-versions)).
+**Version actuelle : 1.0.7** ([historique des versions](#historique-des-versions)).
 
 ![Exemple de rapport HTML affiché avant la sauvegarde](Exemple%20de%20rapport.png)
 
@@ -453,7 +453,7 @@ Code de sortie : `0` réussite ou rien à faire, `1` erreur bloquante, `2` sauve
 ## Limites connues
 
 - Les liens symboliques (et, sous Windows, les jonctions) sont ignorés et signalés. Sous Windows, les dossiers OneDrive ne sont pas concernés : ils sont bien sauvegardés.
-- Sous macOS et Linux, les fichiers dont le nom contient un retour à la ligne sont ignorés et signalés.
+- Sous macOS et Linux, les fichiers dont le nom contient un retour à la ligne sont ignorés et signalés. Si un dossier a disparu de la source et que, sur le disque, il ne contient plus que des fichiers de ce genre, il est mis à la corbeille.
 - Les dossiers exclus ne sont ni copiés ni supprimés côté disque. Une ancienne sauvegarde d'un dossier exclu reste donc en place tant que tu ne la supprimes pas.
 - Une modification qui ne change ni la taille ni la date d'un fichier n'est pas détectée. C'est très rare en pratique.
 - La copie est vérifiée par la taille et la date, pas par une empreinte du contenu. Une corruption silencieuse du disque n'est donc pas détectée.
@@ -488,6 +488,7 @@ Les retours sur un vrai Mac ou un vrai PC Windows sont les bienvenus.
 
 | Version | Changements |
 |---|---|
+| 1.0.7 | Un dossier qui n'existe plus dans la source, mais qui contient encore sur le disque des fichiers ignorés par le script (nom avec retour à la ligne, fichier système), est mis à la corbeille au lieu de provoquer l'erreur « dossier non vide conservé » à chaque passage. Scripts macOS et Linux |
 | 1.0.6 | Le temps de chaque étape s'affiche (analyse, vidage de la corbeille, suppressions et déplacements, copie, vérification), ainsi que la durée totale, au format « 1 h 02 min 05 s ». La barre de progression passe sur trois lignes, avec un temps restant mieux estimé quand il reste beaucoup de petits fichiers. La vérification finale a aussi sa barre d'avancement. Les déplacements du résumé s'affichent un par ligne |
 | 1.0.5 | Le vidage de la corbeille est retenté jusqu'à 3 fois : le Finder ou Spotlight peut recréer un fichier caché pendant la suppression (erreur « Directory not empty »). En cas d'échec, le message indique ce qui reste. L'alerte sur les liens symboliques donne un exemple de chemin |
 | 1.0.4 | macOS : un dossier dont le nom accentué est enregistré sous une autre forme sur le disque (HFS+, dossier cloud) n'est plus vu comme déplacé, puis recopié, à chaque sauvegarde. Scripts de sauvegarde et de copie de disque. Les scripts sont rangés dans un dossier par système : `macOS`, `Linux` et `Windows`. Tous les scripts : le chemin du fichier en cours de copie s'affiche sur sa propre ligne, sous la barre de progression, au lieu d'être tronqué |
@@ -514,7 +515,7 @@ The scripts also handle a synced cloud folder and an unlocked Cryptomator vault,
 
 A fourth script, for macOS, then copies that backup drive to a second drive, to keep a spare copy (N-1 copy). It checks that the copy goes in the right direction: an older drive can never overwrite the most recent one. See [Disk-to-disk copy](#disk-to-disk-copy-macos).
 
-**Current version: 1.0.6** ([version history](#version-history)).
+**Current version: 1.0.7** ([version history](#version-history)).
 
 **Language note:** the scripts' messages, comments and settings are in French. This section explains everything you need. The main settings are `DISQUE` (backup drive), `NOMS` (names), `SOURCES`, `DESTINATIONS`, `EXCLUSIONS`, `COFFRE` (vault) and `CORBEILLE_NOM` (recycle folder). To start a backup, type `oui` ("yes"); to answer the other questions, type `o` (yes) or `n` (no).
 
@@ -959,7 +960,7 @@ Exit code: `0` success or nothing to do, `1` blocking error, `2` backup finished
 ## Known limitations
 
 - Symbolic links (and, on Windows, junctions) are skipped and reported. On Windows, OneDrive folders aren't affected: they are backed up.
-- On macOS and Linux, files whose name contains a line break are skipped and reported.
+- On macOS and Linux, files whose name contains a line break are skipped and reported. If a folder no longer exists in the source and, on the drive, only holds such files, it is moved to the recycle folder.
 - Skipped folders are neither copied nor deleted on the drive. An old backup of a skipped folder stays in place until you delete it.
 - A change that alters neither a file's size nor its date isn't detected. This is very rare in practice.
 - The copy is checked by size and date, not by a content hash. Silent corruption on the drive isn't detected.
@@ -994,6 +995,7 @@ Feedback from a real Mac or Windows PC is welcome.
 
 | Version | Changes |
 |---|---|
+| 1.0.7 | A folder that no longer exists in the source, but still holds files the script ignores on the drive (name with a line break, system file), is moved to the recycle folder instead of causing the « dossier non vide conservé » error at every run. macOS and Linux scripts |
 | 1.0.6 | The time of each step is shown (analysis, emptying the recycle folder, deletions and moves, copy, check), along with the total duration, as "1 h 02 min 05 s". The progress bar now uses three lines, with a better time-left estimate when many small files remain. The final check also has a progress bar. Moves in the summary are listed one per line |
 | 1.0.5 | Emptying the recycle folder is retried up to 3 times: the Finder or Spotlight may recreate a hidden file during the deletion ("Directory not empty" error). On failure, the message shows what is left. The symbolic link warning gives an example path |
 | 1.0.4 | macOS: a folder whose accented name is stored in another form on the drive (HFS+, cloud folder) is no longer seen as moved, then copied again, at every backup. Backup and disk-to-disk copy scripts. The scripts are now in one folder per system: `macOS`, `Linux` and `Windows`. All scripts: the path of the file being copied now has its own line below the progress bar, instead of being cut short |

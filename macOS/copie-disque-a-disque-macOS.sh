@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – copie-disque-a-disque-macOS.sh
-# Copie d'un disque dur vers un autre (copie N-1), avec vérification du sens de la copie (macOS). Version 1.0.6 · Licence MIT
+# Copie d'un disque dur vers un autre (copie N-1), avec vérification du sens de la copie (macOS). Version 1.0.7 · Licence MIT
 # Disk-to-disk copy (N-1 copy) with copy-direction checks (macOS). Documentation in French and English: README.md
 #
 # Lancement :  zsh copie-disque-a-disque-macOS.sh
@@ -760,13 +760,15 @@ if (( NBC > 0 )); then
   temps "Temps de copie" $T1
 fi
 
-# 3) Dossiers vides : création et retrait (les plus profonds d'abord). Un dossier qui contient encore quelque chose n'est jamais supprimé : il est signalé.
+# 3) Dossiers vides : création et retrait (les plus profonds d'abord). Un dossier absent de l'origine qui contient encore des fichiers ignorés par le script (nom avec retour à la ligne, fichier système…) n'est jamais supprimé : il est mis à la corbeille.
 awk -F"$SEP" '$1=="R"{print $6}' "$TMP/p1" | while IFS= read -r p; do mkdir -p "$DST/$p" && print -r -- "$p" >> "$TMP/j.R"; done
 awk -F"$SEP" '$1=="X"{print gsub(/\//,"/",$6) "\037" $6}' "$TMP/p1" | sort -t "$SEP" -k1,1nr | cut -d "$SEP" -f2- \
   | while IFS= read -r p; do
       [[ -d "$DST/$p" ]] || continue
       rm -f "$DST/$p/.DS_Store"
-      if rmdir "$DST/$p" 2>/dev/null; then print -r -- "$p" >> "$TMP/j.X"; else ERREURS+=("dossier non vide conservé : $p"); fi
+      if rmdir "$DST/$p" 2>/dev/null; then print -r -- "$p" >> "$TMP/j.X"
+      elif vers_corbeille "$p" "dossier retiré avec des fichiers ignorés par le script (nom avec retour à la ligne, fichier système…)"; then print -r -- "$p  (mis à la corbeille : il contenait des fichiers ignorés)" >> "$TMP/j.X"
+      else ERREURS+=("dossier non vide conservé : $p"); fi
     done
 marque_retire dossiers
 

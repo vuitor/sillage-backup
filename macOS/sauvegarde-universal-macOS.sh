@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-macOS.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (macOS). Version 1.0.6 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (macOS). Version 1.0.7 · Licence MIT
 # Incremental backup to an encrypted drive (macOS). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-macOS.sh
@@ -970,8 +970,7 @@ if (( NBC > 0 )); then
   temps "Temps de copie" $T1
 fi
 
-# 3) Dossiers vides : création et retrait (les plus profonds d'abord).
-#    Un dossier qui contient encore quelque chose n'est jamais supprimé : il est signalé.
+# 3) Dossiers vides : création et retrait (les plus profonds d'abord). Un dossier absent de la source qui contient encore des fichiers ignorés par le script (nom avec retour à la ligne, fichier système…) n'est jamais supprimé : il est mis à la corbeille.
 for i in {1..$NP}; do
   (( ACTIF[i] )) || continue
   dst="$DISQUE/${DESTINATIONS[i]}"
@@ -980,7 +979,7 @@ for i in {1..$NP}; do
     | while IFS= read -r p; do
         [[ -d "$dst/$p" ]] || continue
         rm -f "$dst/$p/.DS_Store"
-        rmdir "$dst/$p" 2>/dev/null || ERREURS+=("${NOMS[i]} : dossier non vide conservé : $p")
+        rmdir "$dst/$p" 2>/dev/null || vers_corbeille "${NOMS[i]}" "$dst" "$p" "dossier retiré avec des fichiers ignorés par le script (nom avec retour à la ligne, fichier système…)" || ERREURS+=("${NOMS[i]} : dossier non vide conservé : $p")
       done
 done
 
