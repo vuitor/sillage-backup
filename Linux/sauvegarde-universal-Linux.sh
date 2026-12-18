@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-Linux.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.5 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.6 · Licence MIT
 # Incremental backup to an encrypted drive (Linux). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-Linux.sh
@@ -102,6 +102,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/sauvegarde.XXXXXX") || { print "Impossible de c
 chmod 700 "$TMP"
 CP_PID=""; FICHIER_TMP=""; CAF_PID=""; RAPPORT_VUE=""
 nettoyer() {
+  [[ -t 1 ]] && printf '\033[?25h'   # curseur de nouveau visible (masqué pendant la copie)
   [[ -n $CAF_PID ]] && kill $CAF_PID 2>/dev/null
   [[ -n $TMP && -d $TMP ]] && rm -rf "$TMP"
   [[ -n $RAPPORT_VUE ]] && rm -f "$RAPPORT_VUE"
@@ -109,8 +110,9 @@ nettoyer() {
 # Ctrl + C : on arrête la copie en cours, on supprime le fichier à moitié copié, et on laisse le reste tel quel. La sauvegarde suivante reprendra là où elle s'est arrêtée.
 interrompre() {
   [[ -n $CP_PID ]] && kill $CP_PID 2>/dev/null && wait $CP_PID 2>/dev/null
+  [[ -n $INV_PID ]] && tuer_arbre $INV_PID
   [[ -n $FICHIER_TMP && -f $FICHIER_TMP ]] && rm -f "$FICHIER_TMP"
-  print ""; print ""
+  print ""; print ""; (( EN_BARRE )) && print ""   # sous les 3 lignes de la barre
   alerte "Sauvegarde interrompue. Ce qui a déjà été copié est conservé : relance le script pour terminer."
   nettoyer; exit 130
 }
@@ -146,9 +148,14 @@ taille() {  # octets → texte lisible (base 1000, comme la plupart des gestionn
 }
 # 12345 → « 12 345 »
 nombre() { print -r -- "$1" | sed -e :a -e 's/\([0-9]\)\([0-9]\{3\}\)\($\| \)/\1 \2\3/;ta'; }
-# secondes → « 3 min 20 s »
+# secondes → « 3 min 20 s », « 1 h 45 » : temps restant estimé
 duree()  { local s=${1%.*}; (( s < 60 )) && { print -r -- "${s} s"; return; }
-           (( s < 3600 )) && { print -r -- "$((s/60)) min $((s%60)) s"; return; }; print -r -- "$((s/3600)) h $((s%3600/60)) min"; }
+           (( s < 3600 )) && { print -r -- "$((s/60)) min $((s%60)) s"; return; }; printf '%d h %02d\n' $((s/3600)) $((s%3600/60)); }   # 1 h 45
+# secondes → « 42 s », « 3 min 05 s », « 1 h 02 min 05 s » : temps d'une étape
+chrono() { local -i s=${1%.*}
+           if (( s >= 3600 )); then printf '%d h %02d min %02d s\n' $(( s / 3600 )) $(( s % 3600 / 60 )) $(( s % 60 ))
+           elif (( s >= 60 )); then printf '%d min %02d s\n' $(( s / 60 )) $(( s % 60 )); else printf '%d s\n' $s; fi; }
+temps()  { print -r -- "  $1 : $(chrono $(( EPOCHREALTIME - $2 )))"; }   # temps "Temps de copie" DÉBUT
 dans()   { [[ "$1/" == "$2/"* ]]; }                       # dans A B : A est B ou se trouve dans B
 monte()  { mountpoint -q -- "$1" 2>/dev/null; }          # un volume est monté sur ce chemin
 
@@ -314,7 +321,8 @@ END {
     printf "    = %-8s inchangés\n", ID+0
     if (nR+nX>0) printf "    Dossiers : %d créé(s), %d retiré(s)\n", nR, nX
     if (ng>0) { printf "    Plus touchés :"; for (i=1;i<=ng && i<=3;i++) printf "%s %s (+%s / −%s)", (i>1?",":""), cl(gk[i]), to(plus[gk[i]]), to(moins[gk[i]]); printf "\n" }
-    if (nk>0) { printf "    Déplacements :"; for (i=1;i<=nk && i<=3;i++) printf "%s %s → %s (%d)", (i>1?",":""), cl(mvf[ok_[i]]), cl(mvt[ok_[i]]), mv[ok_[i]]; printf "\n" }
+    if (nk>0) { printf "    Déplacements :\n"; for (i=1;i<=nk && i<=5;i++) printf "      %s → %s (%d)\n", cl(mvf[ok_[i]]), cl(mvt[ok_[i]]), mv[ok_[i]]
+                if (nk>5) printf "      … et %d autre(s) : voir le rapport détaillé\n", nk-5 }
     exit }
   print "<section><h2>" esc(NOM) "</h2><p class=\"chemin\">" esc(SRC) " → " esc(DST) (EXCL==""?"":" · exclus : " esc(EXCL)) "</p>"
   if (nA+nM+nC+nD+nR+nX==0) { print "<p class=\"rien\">Aucun changement : " ID " fichiers déjà à jour.</p></section>"; exit }
@@ -388,10 +396,12 @@ typeset -i VITESSE=0 V_O=0; typeset -F V_T=0 T1=0
 LARGEUR=$(tput cols 2>/dev/null); [[ $LARGEUR == <-> ]] || LARGEUR=80
 trap 'LARGEUR=$(tput cols 2>/dev/null); [[ $LARGEUR == <-> ]] || LARGEUR=80' WINCH   # fenêtre redimensionnée pendant la copie
 
-# Barre sur deux lignes, raccourcies à la largeur de la fenêtre :
-#   1. pourcentage, volume copié / total, vitesse actuelle, volume restant, temps restant estimé (d'après la vitesse moyenne), n° du fichier ;
-#   2. le chemin du fichier en cours, sur toute la largeur (raccourci par le début s'il est trop long, pour garder le nom du fichier).
-# Sans NOM, la barre est terminée : la 2e ligne est effacée et le curseur reste à son début.
+# Barre sur trois lignes, raccourcies à la largeur de la fenêtre :
+#   1. barre, pourcentage, volume copié / total, vitesse actuelle ;
+#   2. volume et nombre de fichiers restants, temps restant estimé (d'après la vitesse moyenne) ;
+#   3. le chemin du fichier en cours, sur toute la largeur (raccourci par le début s'il est trop long, pour garder le nom du fichier).
+# Le curseur est masqué pendant la copie. Sans NOM, la barre est terminée : les lignes 2 et 3 sont effacées et le curseur, de nouveau visible, reste au début de la 2e.
+EN_BARRE=0
 barre() {  # barre OCTETS_DU_FICHIER_EN_COURS NOM
   local -i cur=$(( FAIT + $1 )) pct=0 w=20 n
   (( TOTAL > 0 )) && pct=$(( cur * 100 / TOTAL )); (( pct > 100 )) && pct=100
@@ -399,18 +409,45 @@ barre() {  # barre OCTETS_DU_FICHIER_EN_COURS NOM
   local -F now=$EPOCHREALTIME el
   el=$(( now - T1 ))
   if (( now - V_T >= 2 )); then VITESSE=$(( (cur - V_O) / (now - V_T) )); V_T=$now; V_O=$cur; fi
-  local info="" plein="" vide="" ligne
-  (( VITESSE > 0 )) && info="  $(taille $VITESSE)/s"
-  local -i copie=$(( cur - ${DEJA:-0} ))
-  (( copie > 0 && el > 3 )) && info="$info · reste $(taille $(( TOTAL - cur ))) ~$(duree $(( (TOTAL - cur) * el / copie )))"
+  local plein="" vide="" ligne reste
   repeat $n plein+="█"; repeat $(( w - n )) vide+="░"
-  ligne="  [$plein$vide] $pct %  $(taille $cur) / $(taille $TOTAL)$info  ($IC/$NBC)"
+  local -i copie=$(( cur - ${DEJA:-0} )) faits=$(( IC - 1 - ${DEJA_N:-0} )) restants=$(( NBC - IC + 1 )) rest=$(( TOTAL > cur ? TOTAL - cur : 0 ))
+  if [[ $UNITE == fichiers ]]; then   # vérification : avancement en nombre de fichiers lus
+    ligne="[$plein$vide] $pct % • $cur / $TOTAL fichiers"; (( VITESSE > 0 )) && ligne+=" • $VITESSE fichiers/s"
+    reste="Reste $rest fichiers • Temps restant : "
+  else
+    ligne="[$plein$vide] $pct % • $(taille $cur) / $(taille $TOTAL)"; (( VITESSE > 0 )) && ligne+=" • $(taille $VITESSE)/s"
+    reste="Reste $(taille $rest) • $restants fichier(s) • Temps restant : "
+  fi
+  if (( copie > 0 && el > 3 )); then
+    local -F eta=$(( rest * el / copie ))
+    # Beaucoup de petits fichiers : chaque fichier a un coût fixe, et l'estimation d'après le nombre de fichiers restants est alors la plus juste. On garde la plus longue des deux.
+    (( faits > 0 && restants * el / faits > eta )) && eta=$(( restants * el / faits ))
+    reste+="~$(duree $eta)"
+  else reste+="calcul…"; fi
   (( ${#ligne} >= LARGEUR )) && ligne=${ligne[1,$(( LARGEUR - 1 ))]}
-  local nom=${2//[[:cntrl:]]/?}; local -i place=$(( LARGEUR - 5 ))
+  (( ${#reste} >= LARGEUR )) && reste=${reste[1,$(( LARGEUR - 1 ))]}
+  local nom=${2//[[:cntrl:]]/?}; local -i place=$(( LARGEUR - 1 ))
   (( place > 1 && ${#nom} > place )) && nom="…${nom[-$(( place - 1 )),-1]}"
-  printf '\r\033[K%s\n\033[K' "$ligne"
-  [[ -n $2 ]] && printf '    %s\033[1A\r' "$nom"   # puis retour au début de la 1re ligne
+  # Un seul affichage par mise à jour, pour éviter tout scintillement.
+  if [[ -n $2 ]]; then printf '\033[?25l\r\033[K%s\n\033[K%s\n\033[K%s\033[2A\r' "$ligne" "$reste" "$nom"; EN_BARRE=1   # retour au début de la 1re ligne
+  else printf '\033[?25l\r\033[K%s\n\033[K\n\033[K\033[1A\033[?25h' "$ligne"; EN_BARRE=0; fi
 }
+
+# Inventaire avec avancement (vérification) : l'inventaire tourne en arrière-plan, et la barre suit le nombre de fichiers déjà lus. Le nombre lu est ajouté à FAIT.
+INV_PID=""
+inventaire_suivi() {  # inventaire_suivi RACINE EXCLUSIONS PREFIXE LIBELLÉ
+  local -i n=0
+  : > "$3.f"
+  inventaire "$1" "$2" "$3" & INV_PID=$!
+  while kill -0 $INV_PID 2>/dev/null; do
+    n=$(wc -l < "$3.f" 2>/dev/null); barre $n "$4"; sleep 0.3
+  done
+  wait $INV_PID; INV_PID=""
+  n=$(wc -l < "$3.f"); (( FAIT += n ))
+}
+# Arrête un processus et tous ceux qu'il a lancés (inventaire en arrière-plan, en cas de Ctrl + C). Il est d'abord suspendu, pour ne plus rien lancer.
+tuer_arbre() { local p; kill -STOP $1 2>/dev/null; for p in $(pgrep -P $1 2>/dev/null); do tuer_arbre $p; done; kill -TERM $1 2>/dev/null; kill -CONT $1 2>/dev/null; }
 
 # Copie un fichier en conservant sa date (indispensable pour la comparaison suivante).
 # Les gros fichiers (plus de 50 Mo) sont copiés en arrière-plan pour faire avancer la barre pendant la copie. En cas d'échec, nouvel essai sans les attributs étendus (utile pour certains volumes : disques FAT ou exFAT, coffre Cryptomator).
@@ -483,7 +520,7 @@ copier_dossier() {  # copier_dossier SOURCE CIBLE
   FAIT=$(awk '{s+=$1} END{print s+0}' "$TMP/iphone.ok"); IC=$(grep -c . "$TMP/iphone.ok")
   (( IC )) && print -r -- "  Reprise : $(nombre $IC) fichiers ($(taille $FAIT)) déjà copiés ne seront pas recopiés."
   T1=$EPOCHREALTIME; V_T=$T1; V_O=$FAIT; VITESSE=0; LOT=(); LOT_DIR="."; LOT_OCT=0
-  DEJA=$FAIT
+  DEJA=$FAIT; DEJA_N=$IC   # déjà copiés avant une reprise : exclus du calcul du temps restant
   while IFS=$SEP read -r sz mt p; do
     (( ++IC ))
     d=${p:h}; [[ $p != */* ]] && d=.
@@ -497,7 +534,7 @@ copier_dossier() {  # copier_dossier SOURCE CIBLE
       (( ${#LOT} >= 400 || LOT_OCT >= 100000000 )) && vider_lot "$src" "$dst"
     fi
   done < "$TMP/iphone.liste"
-  vider_lot "$src" "$dst"; barre 0 ""; DEJA=0
+  vider_lot "$src" "$dst"; barre 0 ""; DEJA=0; DEJA_N=0
 }
 
 etape_iphone() {
@@ -577,6 +614,7 @@ etape_iphone() {
     ERR_IPHONE=()
     titre "Copie de la sauvegarde iPhone $nom ($(taille $tl))"
     copier_dossier "$a" "$tmpd"
+    temps "Temps de copie" $T1
     nbd=$(find "$tmpd" -type f ! -name .DS_Store | wc -l | tr -d ' ')
     ocd=$(taille_dossier "$tmpd")
     if (( ${#ERR_IPHONE} == 0 && nbd == NBC && ocd == TOTAL )) && mv "$tmpd" "$ancien"; then
@@ -746,6 +784,7 @@ fi
 # Pour chaque dossier : inventaire de la source, inventaire de la sauvegarde, comparaison, confirmation des déplacements, puis contrôles (source vide, éléments illisibles, etc.).
 # systemd-inhibit empêche l'ordinateur de se mettre en veille tant que le script tourne.
 titre "Analyse des changements"
+TE=$EPOCHREALTIME
 command -v systemd-inhibit > /dev/null && { systemd-inhibit --what=sleep:idle --who=sauvegarde --why="Sauvegarde en cours" \
   tail --pid=$$ -f /dev/null > /dev/null 2>&1 & CAF_PID=$!; }
 AVERT=()
@@ -779,6 +818,7 @@ for i in {1..$NP}; do
   [[ -n $e ]] && AVERT+=("${NOMS[i]} : un coffre Cryptomator chiffré sera copié tel quel (${${e##*$SEP}%/vault.cryptomator}). Ajoute-le aux EXCLUSIONS si ce n'est pas voulu.")
 done
 (( ${ACTIF[(I)1]} )) || { erreur "Aucun dossier à sauvegarder."; exit 1; }
+temps "Temps d'analyse" $TE
 
 # ─────────────── Résumé, rapport et contrôles ───────────────
 # Résumé dans Terminal, rapport HTML, alerte en cas de nombreuses suppressions, et vérification de l'espace libre (en comptant la corbeille qui sera vidée).
@@ -866,9 +906,10 @@ if (( REPRISE )); then
   print -r -- "Reprise : la corbeille est conservée."
   print -r -- "Reprise du $(date '+%Y-%m-%d %H:%M')" >> "$CORBEILLE/_Journal.txt"
 elif [[ -d $CORBEILLE ]]; then
-  print -r -- "Vidage de la corbeille précédente…"
+  print -r -- "Vidage de la corbeille précédente…"; TE=$EPOCHREALTIME
   [[ $CORBEILLE == "$DISQUE/"?* && $CORBEILLE != */.. ]] || { erreur "Chemin de corbeille inattendu : $CORBEILLE"; exit 1; }
   supprimer "$CORBEILLE" || { erreur "Impossible de vider la corbeille : $CORBEILLE"; echec_suppression "$CORBEILLE"; print -r -- "  Supprime-la toi-même dans ton gestionnaire de fichiers, puis relance le script."; exit 1; }
+  temps "Temps de vidage" $TE
 fi
 mkdir -p "$CORBEILLE" || { erreur "Impossible de créer la corbeille : $CORBEILLE"; exit 1; }
 (( REPRISE )) || print -r -- "Sauvegarde du $(date '+%Y-%m-%d %H:%M') – fichiers retirés de la sauvegarde (vidé à la prochaine exécution)" > "$CORBEILLE/_Journal.txt"
@@ -885,7 +926,7 @@ vers_corbeille() {  # vers_corbeille NOM RACINE_DEST CHEMIN MOTIF
 
 # 1) Suppressions et déplacements (instantanés : tout reste sur le disque)
 #    Si un déplacement échoue, le fichier est simplement recopié depuis la source.
-: > "$TMP/copies"
+: > "$TMP/copies"; TE=$EPOCHREALTIME
 for i in {1..$NP}; do
   (( ACTIF[i] )) || continue
   src=${SOURCES[i]}; dst="$DISQUE/${DESTINATIONS[i]}"
@@ -910,8 +951,9 @@ for i in {1..$NP}; do
       A|M) print -r -- "$i$SEP$t$SEP$sz$SEP$p" >> "$TMP/copies";;
     esac
   done < "$TMP/p$i"
-  printf '\r\033[K%s\n' "  ${NOMS[i]} : suppressions et déplacements faits"
+  printf '\r\033[K%s\n' "  ${NOMS[i]} : suppressions et déplacements effectués"
 done
+temps "Temps des suppressions et déplacements" $TE
 
 # 2) Copies, avec barre de progression
 #    Chaque fichier est copié sous un nom temporaire caché (.~sauv-…), contrôlé (taille, date), puis renommé. Un fichier à moitié copié ne remplace donc jamais une bonne version.
@@ -932,6 +974,7 @@ if (( NBC > 0 )); then
     (( FAIT += sz ))
   done < "$TMP/copies"
   barre 0 ""
+  temps "Temps de copie" $T1
 fi
 
 # 3) Dossiers vides : création et retrait (les plus profonds d'abord).
@@ -953,19 +996,27 @@ marque_retire dossiers   # toutes les étapes de la sauvegarde des dossiers ont 
 # ─────────────── Vérification finale ───────────────
 # Nouvel inventaire des deux côtés : il ne doit plus rester aucune différence.
 titre "Vérification"
-VERIF_OK=1
+VERIF_OK=1; TE=$EPOCHREALTIME
+# Avancement : fichiers lus sur le nombre attendu (les fichiers de chaque source, comptés deux fois : source et sauvegarde).
+UNITE=fichiers; TOTAL=0; FAIT=0; IC=0; NBC=0; DEJA=0; DEJA_N=0; T1=$EPOCHREALTIME; V_T=$T1; V_O=0; VITESSE=0
+for i in {1..$NP}; do (( ACTIF[i] )) && { read -r x n x < <(tr "$SEP" ' ' < "$TMP/p$i.stats"); (( TOTAL += 2 * n )); }; done
 for i in {1..$NP}; do
   (( ACTIF[i] )) || continue
-  src=${SOURCES[i]}; dst="$DISQUE/${DESTINATIONS[i]}"
-  inventaire "$src" "${EXCLUSIONS[i]}" "$TMP/vs$i"; inventaire "$dst" "${EXCLUSIONS[i]}" "$TMP/vd$i"
+  inventaire_suivi "${SOURCES[i]}" "${EXCLUSIONS[i]}" "$TMP/vs$i" "${NOMS[i]} : lecture de la source"
+  inventaire_suivi "$DISQUE/${DESTINATIONS[i]}" "${EXCLUSIONS[i]}" "$TMP/vd$i" "${NOMS[i]} : lecture de la sauvegarde"
+done
+TOTAL=$FAIT; barre 0 ""; UNITE=
+for i in {1..$NP}; do
+  (( ACTIF[i] )) || continue
   comparer "$TMP/vs$i" "$TMP/vd$i" "$TMP/vp$i"
   nf=$(grep -c "^[AMCD]$SEP" "$TMP/vp$i"); nsrc=$(grep -c . "$TMP/vs$i.f"); ndst=$(grep -c . "$TMP/vd$i.f")
   if (( nf == 0 )); then ok "${NOMS[i]} : $(nombre $ndst) fichier(s) sauvegardé(s), identique(s) à la source ($(nombre $nsrc))."
   else VERIF_OK=0; alerte "${NOMS[i]} : $nf différence(s) entre la source ($(nombre $nsrc)) et la sauvegarde ($(nombre $ndst)) – fichiers modifiés pendant la copie ? Relance le script."; fi
 done
+temps "Temps de vérification" $TE
 
 titre "Résultat"
-print -r -- "  Copiés : $(nombre $NB_COP) · déplacés sans recopie : $(nombre $NB_DEP) · mis à la corbeille : $(nombre $NB_CORB)$( (( NB_LIENS )) && print -r -- " · liens retirés : $(nombre $NB_LIENS)") · durée : $(duree $(( EPOCHREALTIME - T0 )))"
+print -r -- "  Copiés : $(nombre $NB_COP) · déplacés sans recopie : $(nombre $NB_DEP) · mis à la corbeille : $(nombre $NB_CORB)$( (( NB_LIENS )) && print -r -- " · liens retirés : $(nombre $NB_LIENS)") · durée totale : $(chrono $(( EPOCHREALTIME - T0 )))"
 print -r -- "  ${G}Corbeille : $CORBEILLE (vidée à la prochaine sauvegarde)${N}"
 if (( ${#ERREURS} )); then
   print ""; alerte "${#ERREURS} erreur(s) :"

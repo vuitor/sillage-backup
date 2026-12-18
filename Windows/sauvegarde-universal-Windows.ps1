@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 #
 # Sillage backup – sauvegarde-universal-Windows.ps1
-# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.5 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.6 · Licence MIT
 # Incremental backup to an encrypted drive (Windows). Documentation in French and English: README.md
 #
 # Lancement, dans PowerShell, depuis le dossier du script (première ligne : PowerShell 5.1, seconde : PowerShell 7) :
@@ -137,12 +137,19 @@ function Taille([double]$o) {   # octets → texte lisible (base 1000, comme l'E
   return ($o.ToString('0.0', $INV).Replace('.', ',') + ' ' + $u[$i])
 }
 function Nombre([long]$n) { [regex]::Replace([string]$n, '(?<=\d)(?=(\d{3})+$)', ' ') }   # 12345 → « 12 345 »
-function Duree([double]$s) {   # secondes → « 3 min 20 s »
+function Duree([double]$s) {   # secondes → « 3 min 20 s », « 1 h 45 » : temps restant estimé
   $s = [long][math]::Floor($s)
   if ($s -lt 60) { return "$s s" }
   if ($s -lt 3600) { return ('{0} min {1} s' -f [math]::Floor($s / 60), ($s % 60)) }
-  return ('{0} h {1} min' -f [math]::Floor($s / 3600), [math]::Floor(($s % 3600) / 60))
+  return ('{0} h {1:00}' -f [math]::Floor($s / 3600), [math]::Floor(($s % 3600) / 60))
 }
+function Chrono([double]$s) {   # secondes → « 42 s », « 3 min 05 s », « 1 h 02 min 05 s » : temps d'une étape
+  $s = [long][math]::Floor($s)
+  if ($s -ge 3600) { return ('{0} h {1:00} min {2:00} s' -f [math]::Floor($s / 3600), [math]::Floor(($s % 3600) / 60), ($s % 60)) }
+  if ($s -ge 60) { return ('{0} min {1:00} s' -f [math]::Floor($s / 60), ($s % 60)) }
+  return "$s s"
+}
+function Temps([string]$libelle, [Diagnostics.Stopwatch]$chrono) { Ecrit "  $libelle : $(Chrono $chrono.Elapsed.TotalSeconds)" }   # Temps 'Temps de copie' CHRONOMÈTRE
 function Norm([string]$p) { ([IO.Path]::GetFullPath($p)).TrimEnd('\', '/') }
 function Dans([string]$a, [string]$b) {   # Dans A B : A est B ou se trouve dans B
   ((Norm $a) + $DS).StartsWith((Norm $b) + $DS, $CMPT)
@@ -293,7 +300,7 @@ function EstLien($info) {
 # Liste tous les fichiers d'un dossier avec leur taille et leur date de modification, sans ouvrir leur contenu. Résultat :
 #   F  chemin relatif → [taille, date en secondes]
 #   D  liste des sous-dossiers · L nombre de liens ignorés · E éléments illisibles
-function Inventaire([string]$racine, [string]$excl) {
+function Inventaire([string]$racine, [string]$excl, [string]$suivi = '') {   # suivi : libellé de la barre d'avancement (vérification)
   # Attention : PowerShell ne distingue pas $F et $f ; d'où des noms de variables bien distincts.
   $listeF = [Collections.Generic.Dictionary[string, long[]]]::new($CMP)
   $listeD = [Collections.Generic.List[string]]::new()
@@ -321,6 +328,7 @@ function Inventaire([string]$racine, [string]$excl) {
       $r = if ($rel) { $rel + $DS + $fi.Name } else { $fi.Name }
       if (EstLien $fi) { $liens++; $listeL.Add($r); continue }
       try { $listeF[$r] = [long[]]@($fi.Length, (Secondes $fi.LastWriteTimeUtc)) } catch { $illisibles.Add("$r : $(MsgErr $_)") }
+      if ($suivi -and ($listeF.Count % 100) -eq 0) { Barre $listeF.Count $suivi }
     }
   }
   return @{ F = $listeF; D = $listeD; L = $liens; LP = $listeL; E = $illisibles }
@@ -468,7 +476,11 @@ function Resumer([int]$i, $plan, [long]$ID) {
     Ecrit ('    = {0,-8} inchangés' -f $ID)
     if ($c.R + $c.X -gt 0) { Ecrit "    Dossiers : $($c.R) créé(s), $($c.X) retiré(s)" }
     if ($groupes.Count) { Ecrit ('    Plus touchés : ' + (($groupes | Select-Object -First 3 | ForEach-Object { "$_ (+$(Taille $plus[$_]) / −$(Taille $moins[$_]))" }) -join ', ')) }
-    if ($depl.Count) { Ecrit ('    Déplacements : ' + (($depl | Select-Object -First 3 | ForEach-Object { "$($mvf[$_]) → $($mvt[$_]) ($($mv[$_]))" }) -join ', ')) }
+    if ($depl.Count) {
+      Ecrit '    Déplacements :'
+      foreach ($dk in ($depl | Select-Object -First 5)) { Ecrit "      $($mvf[$dk]) → $($mvt[$dk]) ($($mv[$dk]))" }
+      if ($depl.Count -gt 5) { Ecrit "      … et $($depl.Count - 5) autre(s) : voir le rapport détaillé" }
+    }
   }
 
   # Section du rapport HTML
@@ -543,15 +555,17 @@ ul{font-size:13px;margin:6px 0;padding-left:20px}.alerte{background:color-mix(in
 
 # ───────────────────── Copie avec barre de progression ─────────────────────
 # Variables partagées par la barre : TOTAL (octets à copier), FAIT (octets déjà copiés), IC / NBC (numéro du fichier / nombre de fichiers), CHRONO (depuis le début de la copie).
-$script:TOTAL = [long]0; $script:FAIT = [long]0; $script:IC = 0; $script:NBC = 0; $script:DEJA = [long]0
+$script:TOTAL = [long]0; $script:FAIT = [long]0; $script:IC = 0; $script:NBC = 0; $script:DEJA = [long]0; $script:DEJA_N = 0
 $script:CHRONO = [Diagnostics.Stopwatch]::new(); $script:V_T = 0.0; $script:V_O = [long]0; $script:VITESSE = [long]0; $script:DERNIER = -1.0
 try { $LARGEUR = [Console]::WindowWidth } catch { $LARGEUR = 0 }
 if ($LARGEUR -lt 40) { $LARGEUR = 80 }
 
-# Barre sur deux lignes, raccourcies à la largeur de la fenêtre :
-#   1. pourcentage, volume copié / total, vitesse actuelle, volume restant, temps restant estimé (d'après la vitesse moyenne), n° du fichier ;
-#   2. le chemin du fichier en cours, sur toute la largeur (raccourci par le début s'il est trop long, pour garder le nom du fichier).
-# Sans nom, la barre est terminée : la 2e ligne est effacée et le curseur reste à son début.
+# Barre sur trois lignes, raccourcies à la largeur de la fenêtre :
+#   1. barre, pourcentage, volume copié / total, vitesse actuelle ;
+#   2. volume et nombre de fichiers restants, temps restant estimé (d'après la vitesse moyenne) ;
+#   3. le chemin du fichier en cours, sur toute la largeur (raccourci par le début s'il est trop long, pour garder le nom du fichier).
+# Le curseur est masqué pendant la copie. Sans nom, la barre est terminée : les lignes 2 et 3 sont effacées et le curseur, de nouveau visible, reste au début de la 2e.
+$script:EnBarre = $false; $script:Unite = ''
 function Barre([long]$encours, [string]$nom, [switch]$force) {
   $now = $script:CHRONO.Elapsed.TotalSeconds
   if (-not $force -and $now - $script:DERNIER -lt 0.25) { return }   # pas plus de 4 affichages par seconde
@@ -560,19 +574,38 @@ function Barre([long]$encours, [string]$nom, [switch]$force) {
   if ($script:TOTAL -gt 0) { $pct = [int][math]::Min(100, [math]::Floor($cur * 100 / $script:TOTAL)) }
   $w = 20; $n = [int][math]::Floor($pct * $w / 100)
   if ($now - $script:V_T -ge 2) { $script:VITESSE = [long](($cur - $script:V_O) / ($now - $script:V_T)); $script:V_T = $now; $script:V_O = $cur }
-  $info = ''
-  if ($script:VITESSE -gt 0) { $info = "  $(Taille $script:VITESSE)/s" }
-  $copie = $cur - $script:DEJA
-  if ($copie -gt 0 -and $now -gt 3) { $info += " · reste $(Taille ($script:TOTAL - $cur)) ~$(Duree (($script:TOTAL - $cur) * $now / $copie))" }
-  $ligne = " $pct %  $(Taille $cur) / $(Taille $script:TOTAL)$info  ($($script:IC)/$($script:NBC))"
+  $copie = $cur - $script:DEJA; $faits = $script:IC - 1 - $script:DEJA_N; $restants = $script:NBC - $script:IC + 1; $rest = [math]::Max([long]0, $script:TOTAL - $cur)
+  $texte = "[" + ('█' * $n) + ('░' * ($w - $n)) + "] $pct % • "
+  if ($script:Unite -eq 'fichiers') {   # vérification : avancement en nombre de fichiers lus
+    $texte += "$cur / $($script:TOTAL) fichiers"; if ($script:VITESSE -gt 0) { $texte += " • $($script:VITESSE) fichiers/s" }
+    $reste = "Reste $rest fichiers • Temps restant : "
+  } else {
+    $texte += "$(Taille $cur) / $(Taille $script:TOTAL)"; if ($script:VITESSE -gt 0) { $texte += " • $(Taille $script:VITESSE)/s" }
+    $reste = "Reste $(Taille $rest) • $restants fichier(s) • Temps restant : "
+  }
+  if ($copie -gt 0 -and $now -gt 3) {
+    $eta = $rest * $now / $copie
+    # Beaucoup de petits fichiers : chaque fichier a un coût fixe, et l'estimation d'après le nombre de fichiers restants est alors la plus juste. On garde la plus longue des deux.
+    if ($faits -gt 0 -and $restants * $now / $faits -gt $eta) { $eta = $restants * $now / $faits }
+    $reste += "~$(Duree $eta)"
+  } else { $reste += 'calcul…' }
   try { $l = [Console]::WindowWidth } catch { $l = 0 }   # relue à chaque fois : la fenêtre peut être redimensionnée pendant la copie
   if ($l -lt 40) { $l = $LARGEUR }
-  $texte = "  [" + ('█' * $n) + ('░' * ($w - $n)) + "]$ligne"
   if ($texte.Length -ge $l) { $texte = $texte.Substring(0, $l - 1) }
-  $nom = Propre $nom; $place = $l - 5
+  if ($reste.Length -ge $l) { $reste = $reste.Substring(0, $l - 1) }
+  $nom = Propre $nom; $place = $l - 1
   if ($nom.Length -gt $place) { $nom = '…' + $nom.Substring($nom.Length - ($place - 1)) }
-  [Console]::Write("`r" + $texte.PadRight($l - 1) + "`n" + ('    ' + $nom).PadRight($l - 1) + "`r")
-  if ($nom) { try { [Console]::SetCursorPosition(0, [Console]::CursorTop - 1) } catch {} }   # retour au début de la 1re ligne
+  try { [Console]::CursorVisible = $false } catch {}
+  if ($nom) {
+    [Console]::Write("`r" + $texte.PadRight($l - 1) + "`n" + $reste.PadRight($l - 1) + "`n" + $nom.PadRight($l - 1) + "`r")
+    try { [Console]::SetCursorPosition(0, [Console]::CursorTop - 2) } catch {}   # retour au début de la 1re ligne
+    $script:EnBarre = $true
+  } else {
+    [Console]::Write("`r" + $texte.PadRight($l - 1) + "`n" + ''.PadRight($l - 1) + "`n" + ''.PadRight($l - 1) + "`r")
+    try { [Console]::SetCursorPosition(0, [Console]::CursorTop - 1) } catch {}   # début de la 2e ligne
+    try { [Console]::CursorVisible = $true } catch {}
+    $script:EnBarre = $false
+  }
 }
 
 # Copie un fichier en conservant sa date (indispensable pour la comparaison suivante).
@@ -655,7 +688,7 @@ function CopierDossier([string]$src, [string]$dst) {
     [void][IO.Directory]::CreateDirectory((Joindre $dst $d.FullName.Substring((Norm $src).Length + 1)))
   }
   if ($script:IC) { Ecrit "  Reprise : $(Nombre $script:IC) fichiers ($(Taille $script:FAIT)) déjà copiés ne seront pas recopiés." }
-  $script:DEJA = $script:FAIT; $script:CHRONO.Restart(); $script:V_T = 0.0; $script:V_O = $script:FAIT; $script:VITESSE = 0; $script:DERNIER = -1.0
+  $script:DEJA = $script:FAIT; $script:DEJA_N = $script:IC; $script:CHRONO.Restart(); $script:V_T = 0.0; $script:V_O = $script:FAIT; $script:VITESSE = 0; $script:DERNIER = -1.0
   foreach ($p in $aCopier) {
     $script:IC++; $sz = $S[$p][0]
     Barre 0 $p
@@ -664,7 +697,7 @@ function CopierDossier([string]$src, [string]$dst) {
     if (-not (CopierUn (Joindre $src $p) $cible $sz $p)) { [void]$script:ERR_IPHONE.Add($p) }
     $script:FAIT += $sz
   }
-  Barre 0 '' -force; $script:DEJA = [long]0
+  Barre 0 '' -force; $script:DEJA = [long]0; $script:DEJA_N = 0
 }
 
 function EtapeIphone {
@@ -745,6 +778,7 @@ function EtapeIphone {
     Titre "Copie de la sauvegarde iPhone $nom ($(Taille $tl))"
     $script:Etat = 'iphone'
     CopierDossier $a.FullName $tmpd
+    Temps 'Temps de copie' $script:CHRONO
     $liste = ListeSimple $tmpd; $nbd = $liste.Count; $ocd = [long]0; foreach ($v in $liste.Values) { $ocd += $v[0] }
     $renomme = $false
     if ($script:ERR_IPHONE.Count -eq 0 -and $nbd -eq $script:NBC -and $ocd -eq $script:TOTAL) {
@@ -913,12 +947,13 @@ try {
   # Pour chaque dossier : inventaire de la source, inventaire de la sauvegarde, comparaison, confirmation des déplacements, puis contrôles (source vide, éléments illisibles, etc.).
   # L'ordinateur ne se met pas en veille tant que le script tourne.
   Titre 'Analyse des changements'
+  $TE = [Diagnostics.Stopwatch]::StartNew()
   if ($EstWindows) { try {
     Add-Type -Namespace Sauvegarde -Name Veille -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);' -ErrorAction Stop
     [void][Sauvegarde.Veille]::SetThreadExecutionState([uint32]'0x80000001')   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
   } catch {} }
   $AVERT = [Collections.Generic.List[string]]::new()
-  $PLANS = @($null) * $NP; $INV_D = @($null) * $NP; $LIENS_D = @($null) * $NP
+  $PLANS = @($null) * $NP; $INV_S = @(0) * $NP; $INV_D = @($null) * $NP; $LIENS_D = @($null) * $NP
   for ($i = 0; $i -lt $NP; $i++) {
     if (-not $ACTIF[$i]) { continue }
     $src = $SOURCES[$i]; $dst = Joindre $DISQUE $DESTINATIONS[$i]
@@ -938,7 +973,7 @@ try {
     $IDENT[$i] = $cmpR.Id
     [Console]::Write("`r" + "  $($NOMS[$i]) : $(Nombre $cmpR.Ns) fichier(s) à la source, $(Nombre $cmpR.Nd) dans la sauvegarde".PadRight(60) + "`n")
     $PLANS[$i] = VerifierDeplacements $cmpR.Plan $src $dst
-    $INV_D[$i] = $cmpR.Nd
+    $INV_D[$i] = $cmpR.Nd; $INV_S[$i] = $cmpR.Ns
     if ($cmpR.Ns -eq 0 -and $cmpR.Nd -gt 0) {
       Erreur "$($NOMS[$i]) : la source est vide alors que la sauvegarde contient $($cmpR.Nd) fichiers. Ce dossier est ignoré par sécurité."
       $ACTIF[$i] = 0; continue
@@ -952,6 +987,7 @@ try {
     }
   }
   if (-not ($ACTIF -contains 1)) { Erreur 'Aucun dossier à sauvegarder.'; exit 1 }
+  Temps "Temps d'analyse" $TE
 
   # ─────────────── Résumé, rapport et contrôles ───────────────
   # Résumé dans la console, rapport HTML, alerte en cas de nombreuses suppressions, et vérification de l'espace libre (en comptant la corbeille qui sera vidée).
@@ -1037,10 +1073,11 @@ try {
     Ecrit 'Reprise : la corbeille est conservée.'
     Journal "Reprise du $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
   } elseif ([IO.Directory]::Exists($CORBEILLE)) {
-    Ecrit 'Vidage de la corbeille précédente…'
+    Ecrit 'Vidage de la corbeille précédente…'; $TE = [Diagnostics.Stopwatch]::StartNew()
     if (-not (Dans $CORBEILLE $DISQUE) -or (Norm $CORBEILLE) -eq (Norm $DISQUE)) { Erreur "Chemin de corbeille inattendu : $CORBEILLE"; exit 1 }
     SupprimerDossier $CORBEILLE
     if ([IO.Directory]::Exists($CORBEILLE)) { Erreur "Impossible de vider la corbeille : $CORBEILLE"; exit 1 }
+    Temps 'Temps de vidage' $TE
   }
   try { [void][IO.Directory]::CreateDirectory($CORBEILLE) } catch { Erreur "Impossible de créer la corbeille : $CORBEILLE"; exit 1 }
   if (-not $REPRISE) { [IO.File]::WriteAllText((Joindre $CORBEILLE '_Journal.txt'), "Sauvegarde du $(Get-Date -Format 'yyyy-MM-dd HH:mm') – fichiers retirés de la sauvegarde (vidé à la prochaine exécution)`r`n", [Text.Encoding]::UTF8) }
@@ -1060,7 +1097,7 @@ try {
 
   # 1) Suppressions et déplacements (instantanés : tout reste sur le disque)
   #    Si un déplacement échoue, le fichier est simplement recopié depuis la source.
-  $COPIES = [Collections.Generic.List[object]]::new()
+  $COPIES = [Collections.Generic.List[object]]::new(); $TE = [Diagnostics.Stopwatch]::StartNew()
   for ($i = 0; $i -lt $NP; $i++) {
     if (-not $ACTIF[$i]) { continue }
     $src = $SOURCES[$i]; $dst = Joindre $DISQUE $DESTINATIONS[$i]
@@ -1094,13 +1131,14 @@ try {
         }
       } elseif ($e.T -eq 'A' -or $e.T -eq 'M') { $COPIES.Add(@($i, $e.T, $e.Sz, $e.P)) }
     }
-    [Console]::Write("`r" + "  $($NOMS[$i]) : suppressions et déplacements faits".PadRight(60) + "`n")
+    [Console]::Write("`r" + "  $($NOMS[$i]) : suppressions et déplacements effectués".PadRight(60) + "`n")
   }
+  Temps 'Temps des suppressions et déplacements' $TE
 
   # 2) Copies, avec barre de progression
   #    Chaque fichier est copié sous un nom temporaire caché (.~sauv-…), contrôlé (taille, date), puis renommé. Un fichier à moitié copié ne remplace donc jamais une bonne version.
   $script:TOTAL = [long]0; foreach ($c in $COPIES) { $script:TOTAL += $c[2] }
-  $script:NBC = $COPIES.Count; $script:FAIT = [long]0; $script:IC = 0; $script:DEJA = [long]0
+  $script:NBC = $COPIES.Count; $script:FAIT = [long]0; $script:IC = 0; $script:DEJA = [long]0; $script:DEJA_N = 0
   if ($script:NBC -gt 0) {
     Titre "Copie de $(Nombre $script:NBC) fichiers ($(Taille $script:TOTAL))"
     $script:CHRONO.Restart(); $script:V_T = 0.0; $script:V_O = [long]0; $script:VITESSE = 0; $script:DERNIER = -1.0
@@ -1121,6 +1159,7 @@ try {
       $script:FAIT += $sz
     }
     Barre 0 '' -force
+    Temps 'Temps de copie' $script:CHRONO
   }
 
   # 3) Dossiers vides : création et retrait (les plus profonds d'abord).
@@ -1144,18 +1183,30 @@ try {
   # ─────────────── Vérification finale ───────────────
   # Nouvel inventaire des deux côtés : il ne doit plus rester aucune différence.
   Titre 'Vérification'
-  $VERIF_OK = $true
+  $VERIF_OK = $true; $TE = [Diagnostics.Stopwatch]::StartNew()
+  # Avancement : fichiers lus sur le nombre attendu (les fichiers de chaque source, comptés deux fois : source et sauvegarde).
+  $script:Unite = 'fichiers'; $script:TOTAL = [long]0; $script:FAIT = [long]0; $script:IC = 0; $script:NBC = 0; $script:DEJA = [long]0; $script:DEJA_N = 0
+  for ($i = 0; $i -lt $NP; $i++) { if ($ACTIF[$i]) { $script:TOTAL += 2 * $INV_S[$i] } }
+  $script:CHRONO.Restart(); $script:V_T = 0.0; $script:V_O = [long]0; $script:VITESSE = 0; $script:DERNIER = -1.0
+  $LISTES_S = @($null) * $NP; $LISTES_D = @($null) * $NP
   for ($i = 0; $i -lt $NP; $i++) {
     if (-not $ACTIF[$i]) { continue }
-    $vs = Inventaire $SOURCES[$i] $EXCLUSIONS[$i]; $vd = Inventaire (Joindre $DISQUE $DESTINATIONS[$i]) $EXCLUSIONS[$i]
+    $LISTES_S[$i] = Inventaire $SOURCES[$i] $EXCLUSIONS[$i] "$($NOMS[$i]) : lecture de la source"; $script:FAIT += $LISTES_S[$i].F.Count
+    $LISTES_D[$i] = Inventaire (Joindre $DISQUE $DESTINATIONS[$i]) $EXCLUSIONS[$i] "$($NOMS[$i]) : lecture de la sauvegarde"; $script:FAIT += $LISTES_D[$i].F.Count
+  }
+  $script:TOTAL = $script:FAIT; Barre 0 '' -force; $script:Unite = ''
+  for ($i = 0; $i -lt $NP; $i++) {
+    if (-not $ACTIF[$i]) { continue }
+    $vs = $LISTES_S[$i]; $vd = $LISTES_D[$i]   # (PowerShell ne distingue pas $vs et $VS : noms distincts)
     $vr = Comparer $vs $vd
     $nf = @($vr.Plan | Where-Object { $_.T -in 'A', 'M', 'C', 'D' }).Count
     if ($nf -eq 0) { Ok "$($NOMS[$i]) : $(Nombre $vd.F.Count) fichier(s) sauvegardé(s), identique(s) à la source ($(Nombre $vs.F.Count))." }
     else { $VERIF_OK = $false; Alerte "$($NOMS[$i]) : $nf différence(s) entre la source ($(Nombre $vs.F.Count)) et la sauvegarde ($(Nombre $vd.F.Count)) – fichiers modifiés pendant la copie ? Relance le script." }
   }
+  Temps 'Temps de vérification' $TE
 
   Titre 'Résultat'
-  Ecrit "  Copiés : $(Nombre $NB_COP) · déplacés sans recopie : $(Nombre $NB_DEP) · mis à la corbeille : $(Nombre $script:NB_CORB)$(if ($NB_LIENS) { " · liens retirés : $(Nombre $NB_LIENS)" }) · durée : $(Duree $T0.Elapsed.TotalSeconds)"
+  Ecrit "  Copiés : $(Nombre $NB_COP) · déplacés sans recopie : $(Nombre $NB_DEP) · mis à la corbeille : $(Nombre $script:NB_CORB)$(if ($NB_LIENS) { " · liens retirés : $(Nombre $NB_LIENS)" }) · durée totale : $(Chrono $T0.Elapsed.TotalSeconds)"
   Gris "  Corbeille : $CORBEILLE (vidée à la prochaine sauvegarde)"
   if ($ERREURS.Count) {
     Ecrit ''; Alerte "$($ERREURS.Count) erreur(s) :"
@@ -1169,10 +1220,11 @@ try {
   if ((EtapeIphone) -ne 0) { $CODE = 2 }
   $script:Etat = 'fini'
 } finally {
+  try { [Console]::CursorVisible = $true } catch {}   # curseur masqué pendant la copie
   # Fin normale, erreur ou Ctrl + C : on supprime le fichier à moitié copié et les fichiers temporaires. Ce qui a déjà été copié est conservé : la sauvegarde suivante reprendra là où elle s'est arrêtée.
   if ($script:FichierTmp) { SupprimerFichier $script:FichierTmp }
   if ($script:Etat -eq 'dossiers' -or $script:Etat -eq 'iphone') {
-    Ecrit ''; Ecrit ''
+    Ecrit ''; Ecrit ''; if ($script:EnBarre) { Ecrit '' }   # sous les 3 lignes de la barre
     Alerte 'Sauvegarde interrompue. Ce qui a déjà été copié est conservé : relance le script pour terminer.'
   }
   if ($EstWindows) { try { [void][Sauvegarde.Veille]::SetThreadExecutionState([uint32]'0x80000000') } catch {} }

@@ -12,7 +12,7 @@ Les scripts gèrent aussi le cas d'un dossier cloud synchronisé et d'un coffre 
 
 Un quatrième script, pour macOS, copie ensuite ce disque de sauvegarde vers un second disque, pour garder une copie de secours (copie N-1). Il vérifie que la copie se fait dans le bon sens : un disque plus ancien ne peut jamais écraser le plus récent. Voir [Copie d'un disque vers un autre](#copie-dun-disque-vers-un-autre-macos).
 
-**Version actuelle : 1.0.5** ([historique des versions](#historique-des-versions)).
+**Version actuelle : 1.0.6** ([historique des versions](#historique-des-versions)).
 
 ![Exemple de rapport HTML affiché avant la sauvegarde](Exemple%20de%20rapport.png)
 
@@ -36,10 +36,11 @@ Chaque système a son dossier dans le dépôt : `macOS`, `Linux` et `Windows`. P
 - **Une copie incrémentale** : seuls les fichiers nouveaux ou modifiés sont copiés.
 - **La détection des déplacements et des renommages** : un dossier réorganisé est déplacé sur le disque, pas recopié. Réorganiser 100 Go de photos prend quelques secondes au lieu de plusieurs heures.
 - **Une corbeille de sauvegarde** : les fichiers supprimés et les anciennes versions des fichiers modifiés sont rangés dans un dossier à la racine du disque. Il est vidé au début de la sauvegarde suivante.
-- **Une barre de progression** : pourcentage, volume copié, vitesse en temps réel, volume restant, temps restant estimé et nombre de fichiers. En dessous, le chemin du fichier en cours de copie, sur toute la largeur de la fenêtre.
+- **Une barre de progression sur trois lignes** : pourcentage, volume copié et vitesse en temps réel ; puis volume, nombre de fichiers et temps restants ; puis le chemin du fichier en cours, sur toute la largeur de la fenêtre.
+- **Le temps de chaque étape** : analyse, vidage de la corbeille, suppressions et déplacements, copie et vérification, puis la durée totale. Le temps passé à répondre aux questions n'est pas compté.
 - **La sauvegarde de l'iPhone en option** : à la fin, le script propose de copier la sauvegarde locale de l'iPhone, après avoir comparé sa date et sa taille avec celle du disque.
 - **La reprise après une interruption** : Ctrl + C, disque débranché, ordinateur éteint… il suffit de relancer le script. Il ne recopie que ce qui manque, et ne vide pas la corbeille tant que la sauvegarde interrompue n'est pas terminée.
-- **Une vérification finale** : chaque dossier est recomparé à sa source après la copie, avec le nombre de fichiers.
+- **Une vérification finale** : chaque dossier est recomparé à sa source après la copie, avec le nombre de fichiers, et une barre d'avancement comme pour la copie.
 - **Aucun fichier système** : `.DS_Store`, `Thumbs.db`, `desktop.ini`, index Spotlight, corbeilles des disques, fichiers de verrouillage Office ou LibreOffice, téléchargements incomplets…
 
 ## Prérequis
@@ -487,6 +488,7 @@ Les retours sur un vrai Mac ou un vrai PC Windows sont les bienvenus.
 
 | Version | Changements |
 |---|---|
+| 1.0.6 | Le temps de chaque étape s'affiche (analyse, vidage de la corbeille, suppressions et déplacements, copie, vérification), ainsi que la durée totale, au format « 1 h 02 min 05 s ». La barre de progression passe sur trois lignes, avec un temps restant mieux estimé quand il reste beaucoup de petits fichiers. La vérification finale a aussi sa barre d'avancement. Les déplacements du résumé s'affichent un par ligne |
 | 1.0.5 | Le vidage de la corbeille est retenté jusqu'à 3 fois : le Finder ou Spotlight peut recréer un fichier caché pendant la suppression (erreur « Directory not empty »). En cas d'échec, le message indique ce qui reste. L'alerte sur les liens symboliques donne un exemple de chemin |
 | 1.0.4 | macOS : un dossier dont le nom accentué est enregistré sous une autre forme sur le disque (HFS+, dossier cloud) n'est plus vu comme déplacé, puis recopié, à chaque sauvegarde. Scripts de sauvegarde et de copie de disque. Les scripts sont rangés dans un dossier par système : `macOS`, `Linux` et `Windows`. Tous les scripts : le chemin du fichier en cours de copie s'affiche sur sa propre ligne, sous la barre de progression, au lieu d'être tronqué |
 | 1.0.3 | Nouveau script `copie-disque-a-disque-macOS.sh` : copie d'un disque de sauvegarde vers un second disque (copie N-1), avec vérification du sens de la copie et fichier « Dernière sauvegarde » |
@@ -512,7 +514,7 @@ The scripts also handle a synced cloud folder and an unlocked Cryptomator vault,
 
 A fourth script, for macOS, then copies that backup drive to a second drive, to keep a spare copy (N-1 copy). It checks that the copy goes in the right direction: an older drive can never overwrite the most recent one. See [Disk-to-disk copy](#disk-to-disk-copy-macos).
 
-**Current version: 1.0.5** ([version history](#version-history)).
+**Current version: 1.0.6** ([version history](#version-history)).
 
 **Language note:** the scripts' messages, comments and settings are in French. This section explains everything you need. The main settings are `DISQUE` (backup drive), `NOMS` (names), `SOURCES`, `DESTINATIONS`, `EXCLUSIONS`, `COFFRE` (vault) and `CORBEILLE_NOM` (recycle folder). To start a backup, type `oui` ("yes"); to answer the other questions, type `o` (yes) or `n` (no).
 
@@ -538,10 +540,11 @@ Each system has its own folder in the repository: `macOS`, `Linux` and `Windows`
 - **Incremental copy**: only new or modified files are copied.
 - **Move and rename detection**: a reorganised folder is moved on the drive, not copied again. Reorganising 100 GB of photos takes seconds instead of hours.
 - **A backup recycle folder**: deleted files and old versions of modified files are kept in a folder at the root of the drive. It is emptied at the start of the next backup.
-- **A progress bar**: percentage, amount copied, live speed, amount left, estimated time left and file count. Below it, the path of the file being copied, across the whole window width.
+- **A three-line progress bar**: percentage, amount copied and live speed; then amount, file count and time left; then the path of the file being copied, across the whole window width.
+- **The time of each step**: analysis, emptying the recycle folder, deletions and moves, copy and check, then the total duration. Time spent answering questions isn't counted.
 - **Optional iPhone backup**: at the end, the script offers to copy the iPhone's local backup, after comparing its date and size with the one on the drive.
 - **Resume after an interruption**: Ctrl + C, unplugged drive, computer shut down… just run the script again. It only copies what is missing, and doesn't empty the recycle folder until the interrupted backup is complete.
-- **A final check**: every folder is compared with its source again after the copy, including the file count.
+- **A final check**: every folder is compared with its source again after the copy, including the file count, with a progress bar as for the copy.
 - **No system files**: `.DS_Store`, `Thumbs.db`, `desktop.ini`, Spotlight index, drive trash folders, Office or LibreOffice lock files, unfinished downloads…
 
 ## Requirements
@@ -991,6 +994,7 @@ Feedback from a real Mac or Windows PC is welcome.
 
 | Version | Changes |
 |---|---|
+| 1.0.6 | The time of each step is shown (analysis, emptying the recycle folder, deletions and moves, copy, check), along with the total duration, as "1 h 02 min 05 s". The progress bar now uses three lines, with a better time-left estimate when many small files remain. The final check also has a progress bar. Moves in the summary are listed one per line |
 | 1.0.5 | Emptying the recycle folder is retried up to 3 times: the Finder or Spotlight may recreate a hidden file during the deletion ("Directory not empty" error). On failure, the message shows what is left. The symbolic link warning gives an example path |
 | 1.0.4 | macOS: a folder whose accented name is stored in another form on the drive (HFS+, cloud folder) is no longer seen as moved, then copied again, at every backup. Backup and disk-to-disk copy scripts. The scripts are now in one folder per system: `macOS`, `Linux` and `Windows`. All scripts: the path of the file being copied now has its own line below the progress bar, instead of being cut short |
 | 1.0.3 | New `copie-disque-a-disque-macOS.sh` script: copies a backup drive to a second drive (N-1 copy), with copy-direction checks and a "Dernière sauvegarde" file |
