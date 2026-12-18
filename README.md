@@ -12,7 +12,7 @@ Les scripts gèrent aussi le cas d'un dossier cloud synchronisé et d'un coffre 
 
 Un quatrième script, pour macOS, copie ensuite ce disque de sauvegarde vers un second disque, pour garder une copie de secours (copie N-1). Il vérifie que la copie se fait dans le bon sens : un disque plus ancien ne peut jamais écraser le plus récent. Voir [Copie d'un disque vers un autre](#copie-dun-disque-vers-un-autre-macos).
 
-**Version actuelle : 1.0.7** ([historique des versions](#historique-des-versions)).
+**Version actuelle : 1.0.8** ([historique des versions](#historique-des-versions)).
 
 ![Exemple de rapport HTML affiché avant la sauvegarde](Exemple%20de%20rapport.png)
 
@@ -33,6 +33,7 @@ Chaque système a son dossier dans le dépôt : `macOS`, `Linux` et `Windows`. P
 
 - **Trois confirmations avant toute modification** : les emplacements, le coffre Cryptomator, puis le détail des changements.
 - **Une analyse claire** : un résumé dans le terminal et un rapport HTML ouvert dans le navigateur, avec graphiques, dossiers les plus touchés, déplacements (avant → après) et listes détaillées.
+- **Une lecture plus rapide** : sous macOS et Linux, la source et la sauvegarde sont lues en même temps. Pendant l'analyse, une ligne indique le nombre de fichiers lus et le temps écoulé.
 - **Une copie incrémentale** : seuls les fichiers nouveaux ou modifiés sont copiés.
 - **La détection des déplacements et des renommages** : un dossier réorganisé est déplacé sur le disque, pas recopié. Réorganiser 100 Go de photos prend quelques secondes au lieu de plusieurs heures.
 - **Une corbeille de sauvegarde** : les fichiers supprimés et les anciennes versions des fichiers modifiés sont rangés dans un dossier à la racine du disque. Il est vidé au début de la sauvegarde suivante.
@@ -488,6 +489,7 @@ Les retours sur un vrai Mac ou un vrai PC Windows sont les bienvenus.
 
 | Version | Changements |
 |---|---|
+| 1.0.8 | Analyse : pendant la lecture, une ligne indique le nombre de fichiers lus et le temps écoulé. Les scripts macOS et Linux lisent la source et la sauvegarde (ou les deux disques) en même temps, à l'analyse comme à la vérification : sur deux disques différents, la lecture prend le temps du plus lent au lieu de la somme des deux |
 | 1.0.7 | Un dossier qui n'existe plus dans la source, mais qui contient encore sur le disque des fichiers ignorés par le script (nom avec retour à la ligne, fichier système), est mis à la corbeille au lieu de provoquer l'erreur « dossier non vide conservé » à chaque passage. Scripts macOS et Linux |
 | 1.0.6 | Le temps de chaque étape s'affiche (analyse, vidage de la corbeille, suppressions et déplacements, copie, vérification), ainsi que la durée totale, au format « 1 h 02 min 05 s ». La barre de progression passe sur trois lignes, avec un temps restant mieux estimé quand il reste beaucoup de petits fichiers. La vérification finale a aussi sa barre d'avancement. Les déplacements du résumé s'affichent un par ligne |
 | 1.0.5 | Le vidage de la corbeille est retenté jusqu'à 3 fois : le Finder ou Spotlight peut recréer un fichier caché pendant la suppression (erreur « Directory not empty »). En cas d'échec, le message indique ce qui reste. L'alerte sur les liens symboliques donne un exemple de chemin |
@@ -515,7 +517,7 @@ The scripts also handle a synced cloud folder and an unlocked Cryptomator vault,
 
 A fourth script, for macOS, then copies that backup drive to a second drive, to keep a spare copy (N-1 copy). It checks that the copy goes in the right direction: an older drive can never overwrite the most recent one. See [Disk-to-disk copy](#disk-to-disk-copy-macos).
 
-**Current version: 1.0.7** ([version history](#version-history)).
+**Current version: 1.0.8** ([version history](#version-history)).
 
 **Language note:** the scripts' messages, comments and settings are in French. This section explains everything you need. The main settings are `DISQUE` (backup drive), `NOMS` (names), `SOURCES`, `DESTINATIONS`, `EXCLUSIONS`, `COFFRE` (vault) and `CORBEILLE_NOM` (recycle folder). To start a backup, type `oui` ("yes"); to answer the other questions, type `o` (yes) or `n` (no).
 
@@ -538,6 +540,7 @@ Each system has its own folder in the repository: `macOS`, `Linux` and `Windows`
 
 - **Three confirmations before any change**: locations, the Cryptomator vault, then the detailed changes.
 - **A clear analysis**: a summary in the terminal and an HTML report opened in the browser, with charts, the most affected folders, moves (before → after) and detailed lists.
+- **Faster reading**: on macOS and Linux, the source and the backup are read at the same time. During the analysis, a line shows the number of files read and the elapsed time.
 - **Incremental copy**: only new or modified files are copied.
 - **Move and rename detection**: a reorganised folder is moved on the drive, not copied again. Reorganising 100 GB of photos takes seconds instead of hours.
 - **A backup recycle folder**: deleted files and old versions of modified files are kept in a folder at the root of the drive. It is emptied at the start of the next backup.
@@ -995,6 +998,7 @@ Feedback from a real Mac or Windows PC is welcome.
 
 | Version | Changes |
 |---|---|
+| 1.0.8 | Analysis: while reading, a line shows the number of files read and the elapsed time. The macOS and Linux scripts read the source and the backup (or both drives) at the same time, for the analysis as for the final check: on two different drives, reading takes the time of the slower one instead of the sum of both |
 | 1.0.7 | A folder that no longer exists in the source, but still holds files the script ignores on the drive (name with a line break, system file), is moved to the recycle folder instead of causing the « dossier non vide conservé » error at every run. macOS and Linux scripts |
 | 1.0.6 | The time of each step is shown (analysis, emptying the recycle folder, deletions and moves, copy, check), along with the total duration, as "1 h 02 min 05 s". The progress bar now uses three lines, with a better time-left estimate when many small files remain. The final check also has a progress bar. Moves in the summary are listed one per line |
 | 1.0.5 | Emptying the recycle folder is retried up to 3 times: the Finder or Spotlight may recreate a hidden file during the deletion ("Directory not empty" error). On failure, the message shows what is left. The symbolic link warning gives an example path |

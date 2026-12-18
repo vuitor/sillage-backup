@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – copie-disque-a-disque-macOS.sh
-# Copie d'un disque dur vers un autre (copie N-1), avec vérification du sens de la copie (macOS). Version 1.0.7 · Licence MIT
+# Copie d'un disque dur vers un autre (copie N-1), avec vérification du sens de la copie (macOS). Version 1.0.8 · Licence MIT
 # Disk-to-disk copy (N-1 copy) with copy-direction checks (macOS). Documentation in French and English: README.md
 #
 # Lancement :  zsh copie-disque-a-disque-macOS.sh
@@ -90,7 +90,7 @@ nettoyer() {
 # Ctrl + C : on arrête la copie en cours, on supprime le fichier à moitié copié, et on laisse le reste tel quel. La copie suivante reprendra là où elle s'est arrêtée.
 interrompre() {
   [[ -n $CP_PID ]] && kill $CP_PID 2>/dev/null && wait $CP_PID 2>/dev/null
-  [[ -n $INV_PID ]] && tuer_arbre $INV_PID
+  local p; for p in $INV_PIDS; do tuer_arbre $p; done   # lectures en arrière-plan
   [[ -n $FICHIER_TMP && -f $FICHIER_TMP ]] && rm -f "$FICHIER_TMP"
   print ""; print ""; (( EN_BARRE )) && print ""   # sous les 3 lignes de la barre
   alerte "Copie interrompue. Ce qui a déjà été copié est conservé : relance le script pour terminer."
@@ -424,19 +424,22 @@ barre() {  # barre OCTETS_DU_FICHIER_EN_COURS NOM
   else printf '\033[?25l\r\033[K%s\n\033[K\n\033[K\033[1A\033[?25h' "$ligne"; EN_BARRE=0; fi
 }
 
-# Inventaire avec avancement (vérification) : l'inventaire tourne en arrière-plan, et la barre suit le nombre de fichiers déjà lus. Le nombre lu est ajouté à FAIT.
-INV_PID=""
-inventaire_suivi() {  # inventaire_suivi RACINE EXCLUSIONS PREFIXE LIBELLÉ
-  local -i n=0
-  : > "$3.f"
-  inventaire "$1" "$2" "$3" & INV_PID=$!
-  while kill -0 $INV_PID 2>/dev/null; do
-    n=$(wc -l < "$3.f" 2>/dev/null); barre $n "$4"; sleep 0.3
-  done
-  wait $INV_PID; INV_PID=""
-  n=$(wc -l < "$3.f"); (( FAIT += n ))
+# Tâches en arrière-plan (lectures, comparaison) : une ligne d'avancement est mise à jour pendant qu'elles tournent. Un Ctrl + C les arrête toutes (voir interrompre).
+INV_PIDS=(); LIB=""; PREFS=()
+en_fond() {  # en_fond AFFICHAGE COMMANDE… : lance COMMANDE en arrière-plan et appelle AFFICHAGE toutes les 0,3 s jusqu'à la fin
+  local aff=$1; shift
+  "$@" & INV_PIDS+=($!)
+  while kill -0 ${INV_PIDS[-1]} 2>/dev/null; do $aff; sleep 0.3; done
+  wait ${INV_PIDS[-1]} 2>/dev/null; INV_PIDS[-1]=()
 }
-# Arrête un processus et tous ceux qu'il a lancés (inventaire en arrière-plan, en cas de Ctrl + C). Il est d'abord suspendu, pour ne plus rien lancer.
+# Deux lectures en même temps : les deux dossiers sont en général sur deux disques différents, la lecture prend alors le temps du plus lent au lieu de la somme des deux.
+lire_deux() { inventaire "$1" "$2" "$3" & inventaire "$4" "$5" "$6" & wait; }   # lire_deux RACINE1 EXCL1 PREFIXE1 RACINE2 EXCL2 PREFIXE2
+compte() { local -i n=0; local p; for p in $PREFS; do (( n += $(wc -l < "$p.f" 2>/dev/null || print 0) )); done; print $n; }   # fichiers déjà lus dans les listes PREFS
+# Affichages : pendant l'analyse, une ligne qui tourne (fichiers lus et temps écoulé depuis le début de l'analyse) ; pendant la vérification, la barre de progression.
+aff_lecture()     { printf '\r\033[K%s' "  $LIB : $(nombre $(compte)) fichiers lus · $(chrono $(( EPOCHREALTIME - TE )))"; }
+aff_comparaison() { printf '\r\033[K%s' "  $LIB : comparaison des listes · $(chrono $(( EPOCHREALTIME - TE )))"; }
+aff_verif()       { barre $(compte) "$LIB"; }
+# Arrête un processus et tous ceux qu'il a lancés (lecture ou comparaison en arrière-plan, en cas de Ctrl + C). Il est d'abord suspendu, pour ne plus rien lancer.
 tuer_arbre() { local p; kill -STOP $1 2>/dev/null; for p in $(pgrep -P $1 2>/dev/null); do tuer_arbre $p; done; kill -TERM $1 2>/dev/null; kill -CONT $1 2>/dev/null; }
 
 # Copie un fichier en conservant sa date (indispensable pour la comparaison suivante).
@@ -578,14 +581,12 @@ titre "Analyse des changements"
 TE=$EPOCHREALTIME
 command -v caffeinate > /dev/null && { caffeinate -i -w $$ & CAF_PID=$!; }
 AVERT=()
-print -rn -- "  Lecture du disque d'origine…"
-inventaire "$DISQUE_ORIGINE" "$EXCL_TOUT" "$TMP/s1"
-printf '\r\033[K%s' "  Lecture du disque de copie…"
-inventaire "$DISQUE_COPIE" "$EXCL_TOUT" "$TMP/d1"
+# Les deux disques sont lus en même temps.
+LIB="Origine et copie"; PREFS=("$TMP/s1" "$TMP/d1"); : > "$TMP/s1.f"; : > "$TMP/d1.f"
+en_fond aff_lecture lire_deux "$DISQUE_ORIGINE" "$EXCL_TOUT" "$TMP/s1" "$DISQUE_COPIE" "$EXCL_TOUT" "$TMP/d1"
 # Liens symboliques présents sur la copie (copiés autrefois par un autre outil, par exemple ceux d'un dossier node_modules) : le script ne copie jamais les liens, ils n'ont donc rien à faire là. Ils sont retirés au lancement, avant toute autre opération, pour qu'aucune écriture ne puisse passer par eux. Un lien ne contient aucune donnée : sa cible est notée dans le journal de la corbeille et dans le fichier « Dernière sauvegarde ».
 NL=$(grep -c . "$TMP/d1.l")
-printf '\r\033[K%s' "  Comparaison…"
-comparer "$TMP/s1" "$TMP/d1" "$TMP/p1"
+en_fond aff_comparaison comparer "$TMP/s1" "$TMP/d1" "$TMP/p1"
 read -r IDENT[1] ns nd < <(tr "$SEP" ' ' < "$TMP/p1.stats")
 printf '\r\033[K%s\n' "  Origine : $(nombre $ns) fichier(s) · copie : $(nombre $nd) fichier(s)"
 verifier_deplacements "$TMP/p1" "$DISQUE_ORIGINE" "$DISQUE_COPIE"
@@ -777,8 +778,9 @@ titre "Vérification"
 TE=$EPOCHREALTIME
 # Avancement : fichiers lus sur le nombre attendu (les fichiers de l'origine, comptés deux fois : origine et copie).
 UNITE=fichiers; TOTAL=$(( 2 * ns )); FAIT=0; IC=0; NBC=0; DEJA=0; T1=$EPOCHREALTIME; V_T=$T1; V_O=0; VITESSE=0
-inventaire_suivi "$SRC" "$EXCL_TOUT" "$TMP/vs1" "lecture du disque d'origine"
-inventaire_suivi "$DST" "$EXCL_TOUT" "$TMP/vd1" "lecture du disque de copie"
+LIB="lecture des deux disques"; PREFS=("$TMP/vs1" "$TMP/vd1"); : > "$TMP/vs1.f"; : > "$TMP/vd1.f"
+en_fond aff_verif lire_deux "$SRC" "$EXCL_TOUT" "$TMP/vs1" "$DST" "$EXCL_TOUT" "$TMP/vd1"
+(( FAIT += $(compte) ))
 TOTAL=$FAIT; barre 0 ""; UNITE=
 comparer "$TMP/vs1" "$TMP/vd1" "$TMP/vp1"
 nf=$(grep -c "^[AMCD]$SEP" "$TMP/vp1"); nsrc=$(grep -c . "$TMP/vs1.f"); ndst=$(grep -c . "$TMP/vd1.f")

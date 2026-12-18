@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 #
 # Sillage backup – sauvegarde-universal-Windows.ps1
-# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.7 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Windows). Version 1.0.8 · Licence MIT
 # Incremental backup to an encrypted drive (Windows). Documentation in French and English: README.md
 #
 # Lancement, dans PowerShell, depuis le dossier du script (première ligne : PowerShell 5.1, seconde : PowerShell 7) :
@@ -300,7 +300,15 @@ function EstLien($info) {
 # Liste tous les fichiers d'un dossier avec leur taille et leur date de modification, sans ouvrir leur contenu. Résultat :
 #   F  chemin relatif → [taille, date en secondes]
 #   D  liste des sous-dossiers · L nombre de liens ignorés · E éléments illisibles
-function Inventaire([string]$racine, [string]$excl, [string]$suivi = '') {   # suivi : libellé de la barre d'avancement (vérification)
+# Avancement d'une lecture : pendant l'analyse, une ligne qui tourne (fichiers lus et temps écoulé depuis le début de l'analyse) ; pendant la vérification, la barre de progression.
+function Avancement([long]$n, [string]$libelle) {
+  if ($script:Unite -ne 'analyse') { Barre $n $libelle; return }
+  $t = $script:TE.Elapsed.TotalSeconds
+  if ($t - $script:DERNIER -lt 0.25) { return }   # pas plus de 4 affichages par seconde
+  $script:DERNIER = $t
+  [Console]::Write("`r" + "  $libelle : $(Nombre ($script:LusAvant + $n)) fichiers lus · $(Chrono $t)".PadRight(70))
+}
+function Inventaire([string]$racine, [string]$excl, [string]$suivi = '') {   # suivi : libellé de l'avancement (analyse ou vérification)
   # Attention : PowerShell ne distingue pas $F et $f ; d'où des noms de variables bien distincts.
   $listeF = [Collections.Generic.Dictionary[string, long[]]]::new($CMP)
   $listeD = [Collections.Generic.List[string]]::new()
@@ -328,7 +336,7 @@ function Inventaire([string]$racine, [string]$excl, [string]$suivi = '') {   # s
       $r = if ($rel) { $rel + $DS + $fi.Name } else { $fi.Name }
       if (EstLien $fi) { $liens++; $listeL.Add($r); continue }
       try { $listeF[$r] = [long[]]@($fi.Length, (Secondes $fi.LastWriteTimeUtc)) } catch { $illisibles.Add("$r : $(MsgErr $_)") }
-      if ($suivi -and ($listeF.Count % 100) -eq 0) { Barre $listeF.Count $suivi }
+      if ($suivi -and ($listeF.Count % 100) -eq 0) { Avancement $listeF.Count $suivi }
     }
   }
   return @{ F = $listeF; D = $listeD; L = $liens; LP = $listeL; E = $illisibles }
@@ -565,7 +573,7 @@ if ($LARGEUR -lt 40) { $LARGEUR = 80 }
 #   2. volume et nombre de fichiers restants, temps restant estimé (d'après la vitesse moyenne) ;
 #   3. le chemin du fichier en cours, sur toute la largeur (raccourci par le début s'il est trop long, pour garder le nom du fichier).
 # Le curseur est masqué pendant la copie. Sans nom, la barre est terminée : les lignes 2 et 3 sont effacées et le curseur, de nouveau visible, reste au début de la 2e.
-$script:EnBarre = $false; $script:Unite = ''
+$script:EnBarre = $false; $script:Unite = ''; $script:LusAvant = 0
 function Barre([long]$encours, [string]$nom, [switch]$force) {
   $now = $script:CHRONO.Elapsed.TotalSeconds
   if (-not $force -and $now - $script:DERNIER -lt 0.25) { return }   # pas plus de 4 affichages par seconde
@@ -947,7 +955,7 @@ try {
   # Pour chaque dossier : inventaire de la source, inventaire de la sauvegarde, comparaison, confirmation des déplacements, puis contrôles (source vide, éléments illisibles, etc.).
   # L'ordinateur ne se met pas en veille tant que le script tourne.
   Titre 'Analyse des changements'
-  $TE = [Diagnostics.Stopwatch]::StartNew()
+  $TE = [Diagnostics.Stopwatch]::StartNew(); $script:TE = $TE
   if ($EstWindows) { try {
     Add-Type -Namespace Sauvegarde -Name Veille -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);' -ErrorAction Stop
     [void][Sauvegarde.Veille]::SetThreadExecutionState([uint32]'0x80000001')   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
@@ -958,20 +966,20 @@ try {
     if (-not $ACTIF[$i]) { continue }
     $src = $SOURCES[$i]; $dst = Joindre $DISQUE $DESTINATIONS[$i]
     if (-not [IO.Directory]::Exists($src)) { Erreur "$($NOMS[$i]) : source introuvable ou illisible ($src). Ce dossier est ignoré."; $ACTIF[$i] = 0; continue }
-    Ecrit "  $($NOMS[$i]) : lecture de la source…" -n
-    $S = Inventaire $src $EXCLUSIONS[$i]
-    [Console]::Write("`r  $($NOMS[$i]) : lecture de la sauvegarde…".PadRight(60))
+    $script:Unite = 'analyse'; $script:LusAvant = 0; $script:DERNIER = -1.0
+    $S = Inventaire $src $EXCLUSIONS[$i] $NOMS[$i]
+    $script:LusAvant = $S.F.Count
     if ([IO.Directory]::Exists($dst)) {
-      $Dv = Inventaire $dst $EXCLUSIONS[$i]
+      $Dv = Inventaire $dst $EXCLUSIONS[$i] $NOMS[$i]
       # Liens et jonctions présents dans la sauvegarde (copiés autrefois par un autre outil, par exemple) : le script ne sauvegarde jamais les liens, ils n'ont donc rien à faire là. Ils sont retirés au lancement, avant toute autre opération, pour qu'aucune écriture ne puisse passer par eux. Un lien ne contient aucune donnée : sa cible est notée dans le journal de la corbeille.
       if ($Dv.L -gt 0) { $AVERT.Add("$($NOMS[$i]) : $(Nombre $Dv.L) lien(s) ou jonction(s) dans la sauvegarde, retiré(s) au lancement (par ex. $($Dv.LP[0])). Leur cible est notée dans le journal de la corbeille.") }
     }
     else { $Dv = @{ F = [Collections.Generic.Dictionary[string, long[]]]::new($CMP); D = [Collections.Generic.List[string]]::new(); L = 0; LP = [Collections.Generic.List[string]]::new(); E = [Collections.Generic.List[string]]::new() } }
     $LIENS_D[$i] = $Dv.LP
-    [Console]::Write("`r  $($NOMS[$i]) : comparaison…".PadRight(60))
+    [Console]::Write("`r" + "  $($NOMS[$i]) : comparaison des listes · $(Chrono $TE.Elapsed.TotalSeconds)".PadRight(70)); $script:Unite = ''
     $cmpR = Comparer $S $Dv
     $IDENT[$i] = $cmpR.Id
-    [Console]::Write("`r" + "  $($NOMS[$i]) : $(Nombre $cmpR.Ns) fichier(s) à la source, $(Nombre $cmpR.Nd) dans la sauvegarde".PadRight(60) + "`n")
+    [Console]::Write("`r" + "  $($NOMS[$i]) : $(Nombre $cmpR.Ns) fichier(s) à la source, $(Nombre $cmpR.Nd) dans la sauvegarde".PadRight(70) + "`n")
     $PLANS[$i] = VerifierDeplacements $cmpR.Plan $src $dst
     $INV_D[$i] = $cmpR.Nd; $INV_S[$i] = $cmpR.Ns
     if ($cmpR.Ns -eq 0 -and $cmpR.Nd -gt 0) {

@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-Linux.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.7 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.8 · Licence MIT
 # Incremental backup to an encrypted drive (Linux). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-Linux.sh
@@ -110,7 +110,7 @@ nettoyer() {
 # Ctrl + C : on arrête la copie en cours, on supprime le fichier à moitié copié, et on laisse le reste tel quel. La sauvegarde suivante reprendra là où elle s'est arrêtée.
 interrompre() {
   [[ -n $CP_PID ]] && kill $CP_PID 2>/dev/null && wait $CP_PID 2>/dev/null
-  [[ -n $INV_PID ]] && tuer_arbre $INV_PID
+  local p; for p in $INV_PIDS; do tuer_arbre $p; done   # lectures en arrière-plan
   [[ -n $FICHIER_TMP && -f $FICHIER_TMP ]] && rm -f "$FICHIER_TMP"
   print ""; print ""; (( EN_BARRE )) && print ""   # sous les 3 lignes de la barre
   alerte "Sauvegarde interrompue. Ce qui a déjà été copié est conservé : relance le script pour terminer."
@@ -434,19 +434,22 @@ barre() {  # barre OCTETS_DU_FICHIER_EN_COURS NOM
   else printf '\033[?25l\r\033[K%s\n\033[K\n\033[K\033[1A\033[?25h' "$ligne"; EN_BARRE=0; fi
 }
 
-# Inventaire avec avancement (vérification) : l'inventaire tourne en arrière-plan, et la barre suit le nombre de fichiers déjà lus. Le nombre lu est ajouté à FAIT.
-INV_PID=""
-inventaire_suivi() {  # inventaire_suivi RACINE EXCLUSIONS PREFIXE LIBELLÉ
-  local -i n=0
-  : > "$3.f"
-  inventaire "$1" "$2" "$3" & INV_PID=$!
-  while kill -0 $INV_PID 2>/dev/null; do
-    n=$(wc -l < "$3.f" 2>/dev/null); barre $n "$4"; sleep 0.3
-  done
-  wait $INV_PID; INV_PID=""
-  n=$(wc -l < "$3.f"); (( FAIT += n ))
+# Tâches en arrière-plan (lectures, comparaison) : une ligne d'avancement est mise à jour pendant qu'elles tournent. Un Ctrl + C les arrête toutes (voir interrompre).
+INV_PIDS=(); LIB=""; PREFS=()
+en_fond() {  # en_fond AFFICHAGE COMMANDE… : lance COMMANDE en arrière-plan et appelle AFFICHAGE toutes les 0,3 s jusqu'à la fin
+  local aff=$1; shift
+  "$@" & INV_PIDS+=($!)
+  while kill -0 ${INV_PIDS[-1]} 2>/dev/null; do $aff; sleep 0.3; done
+  wait ${INV_PIDS[-1]} 2>/dev/null; INV_PIDS[-1]=()
 }
-# Arrête un processus et tous ceux qu'il a lancés (inventaire en arrière-plan, en cas de Ctrl + C). Il est d'abord suspendu, pour ne plus rien lancer.
+# Deux lectures en même temps : les deux dossiers sont en général sur deux disques différents, la lecture prend alors le temps du plus lent au lieu de la somme des deux.
+lire_deux() { inventaire "$1" "$2" "$3" & inventaire "$4" "$5" "$6" & wait; }   # lire_deux RACINE1 EXCL1 PREFIXE1 RACINE2 EXCL2 PREFIXE2
+compte() { local -i n=0; local p; for p in $PREFS; do (( n += $(wc -l < "$p.f" 2>/dev/null || print 0) )); done; print $n; }   # fichiers déjà lus dans les listes PREFS
+# Affichages : pendant l'analyse, une ligne qui tourne (fichiers lus et temps écoulé depuis le début de l'analyse) ; pendant la vérification, la barre de progression.
+aff_lecture()     { printf '\r\033[K%s' "  $LIB : $(nombre $(compte)) fichiers lus · $(chrono $(( EPOCHREALTIME - TE )))"; }
+aff_comparaison() { printf '\r\033[K%s' "  $LIB : comparaison des listes · $(chrono $(( EPOCHREALTIME - TE )))"; }
+aff_verif()       { barre $(compte) "$LIB"; }
+# Arrête un processus et tous ceux qu'il a lancés (lecture ou comparaison en arrière-plan, en cas de Ctrl + C). Il est d'abord suspendu, pour ne plus rien lancer.
 tuer_arbre() { local p; kill -STOP $1 2>/dev/null; for p in $(pgrep -P $1 2>/dev/null); do tuer_arbre $p; done; kill -TERM $1 2>/dev/null; kill -CONT $1 2>/dev/null; }
 
 # Copie un fichier en conservant sa date (indispensable pour la comparaison suivante).
@@ -794,16 +797,14 @@ for i in {1..$NP}; do
   if [[ ! -d $src || ! -r $src ]]; then
     erreur "${NOMS[i]} : source introuvable ou illisible ($src). Ce dossier est ignoré."; ACTIF[i]=0; continue
   fi
-  print -rn -- "  ${NOMS[i]} : lecture de la source…"
-  inventaire "$src" "${EXCLUSIONS[i]}" "$TMP/s$i"
-  printf '\r\033[K%s' "  ${NOMS[i]} : lecture de la sauvegarde…"
-  if [[ -d $dst ]]; then inventaire "$dst" "${EXCLUSIONS[i]}" "$TMP/d$i"
-  else : > "$TMP/d$i.f"; : > "$TMP/d$i.d"; : > "$TMP/d$i.l"; : > "$TMP/d$i.err"; fi
+  # Source et sauvegarde sont lues en même temps.
+  LIB=${NOMS[i]}; : > "$TMP/s$i.f"; : > "$TMP/d$i.f"
+  if [[ -d $dst ]]; then PREFS=("$TMP/s$i" "$TMP/d$i"); en_fond aff_lecture lire_deux "$src" "${EXCLUSIONS[i]}" "$TMP/s$i" "$dst" "${EXCLUSIONS[i]}" "$TMP/d$i"
+  else PREFS=("$TMP/s$i"); en_fond aff_lecture inventaire "$src" "${EXCLUSIONS[i]}" "$TMP/s$i"; : > "$TMP/d$i.d"; : > "$TMP/d$i.l"; : > "$TMP/d$i.err"; fi
   # Liens symboliques présents dans la sauvegarde (copiés autrefois par un autre outil, par exemple ceux d'un dossier node_modules) : le script ne sauvegarde jamais les liens, ils n'ont donc rien à faire là. Ils sont retirés au lancement, avant toute autre opération, pour qu'aucune écriture ne puisse passer par eux. Un lien ne contient aucune donnée : sa cible est notée dans le journal de la corbeille.
   NL[i]=$(grep -c . "$TMP/d$i.l")
   (( NL[i] )) && AVERT+=("${NOMS[i]} : $(nombre ${NL[i]}) lien(s) symbolique(s) dans la sauvegarde, retiré(s) au lancement (par ex. $(head -1 "$TMP/d$i.l")). Leur cible est notée dans le journal de la corbeille.")
-  printf '\r\033[K%s' "  ${NOMS[i]} : comparaison…"
-  comparer "$TMP/s$i" "$TMP/d$i" "$TMP/p$i"
+  en_fond aff_comparaison comparer "$TMP/s$i" "$TMP/d$i" "$TMP/p$i"
   read -r IDENT[i] ns nd < <(tr "$SEP" ' ' < "$TMP/p$i.stats")
   printf '\r\033[K%s\n' "  ${NOMS[i]} : $(nombre $ns) fichier(s) à la source, $(nombre $nd) dans la sauvegarde"
   verifier_deplacements "$TMP/p$i" "$src" "$dst"
@@ -1001,8 +1002,9 @@ UNITE=fichiers; TOTAL=0; FAIT=0; IC=0; NBC=0; DEJA=0; DEJA_N=0; T1=$EPOCHREALTIM
 for i in {1..$NP}; do (( ACTIF[i] )) && { read -r x n x < <(tr "$SEP" ' ' < "$TMP/p$i.stats"); (( TOTAL += 2 * n )); }; done
 for i in {1..$NP}; do
   (( ACTIF[i] )) || continue
-  inventaire_suivi "${SOURCES[i]}" "${EXCLUSIONS[i]}" "$TMP/vs$i" "${NOMS[i]} : lecture de la source"
-  inventaire_suivi "$DISQUE/${DESTINATIONS[i]}" "${EXCLUSIONS[i]}" "$TMP/vd$i" "${NOMS[i]} : lecture de la sauvegarde"
+  LIB="${NOMS[i]} : lecture de la source et de la sauvegarde"; PREFS=("$TMP/vs$i" "$TMP/vd$i"); : > "$TMP/vs$i.f"; : > "$TMP/vd$i.f"
+  en_fond aff_verif lire_deux "${SOURCES[i]}" "${EXCLUSIONS[i]}" "$TMP/vs$i" "$DISQUE/${DESTINATIONS[i]}" "${EXCLUSIONS[i]}" "$TMP/vd$i"
+  (( FAIT += $(compte) ))
 done
 TOTAL=$FAIT; barre 0 ""; UNITE=
 for i in {1..$NP}; do
