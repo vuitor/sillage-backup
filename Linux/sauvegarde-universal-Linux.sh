@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – sauvegarde-universal-Linux.sh
-# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.8 · Licence MIT
+# Sauvegarde incrémentale vers un disque dur chiffré (Linux). Version 1.0.9 · Licence MIT
 # Incremental backup to an encrypted drive (Linux). Documentation in French and English: README.md
 #
 # Lancement :  zsh sauvegarde-universal-Linux.sh
@@ -161,6 +161,14 @@ monte()  { mountpoint -q -- "$1" 2>/dev/null; }          # un volume est monté 
 
 # Rend un dossier supprimable : cp -p conserve les droits des fichiers d'origine (un dossier en lecture seule, par exemple), ce qui empêcherait rm de les effacer. On redonne le droit d'écriture. Les liens symboliques ne sont pas suivis.
 deverrouiller() { chmod -R u+w "$1" 2>/dev/null; return 0; }
+# Déplace un élément sur le disque de sauvegarde. Un élément ne peut pas être déplacé si son dossier est sans droit d'écriture. Dans ce cas seulement, on redonne ce droit à l'élément, puis aux dossiers de départ et d'arrivée, et on réessaie. En cas d'échec, l'erreur du système est ajoutée à $TMP/cp.err.
+deplacer() {  # deplacer ANCIEN NOUVEAU
+  mv "$1" "$2" 2>/dev/null && return 0
+  [[ -e $1 ]] || return 1
+  deverrouiller "$1"; mv "$1" "$2" 2>/dev/null && return 0
+  chmod u+w "${1:h}" "${2:h}" 2>/dev/null
+  mv "$1" "$2" 2>>"$TMP/cp.err"
+}
 
 # Supprime un dossier (corbeille, ancienne sauvegarde iPhone), en 3 essais espacés de 2 secondes. Le Finder ou Spotlight peuvent recréer un fichier caché (.DS_Store, par exemple) dans un dossier ouvert pendant sa suppression : rm échoue alors avec « Directory not empty », et un nouvel essai suffit. En cas d'échec, la cause est dans $TMP/rm.err.
 supprimer() {  # supprimer DOSSIER
@@ -456,6 +464,7 @@ tuer_arbre() { local p; kill -STOP $1 2>/dev/null; for p in $(pgrep -P $1 2>/dev
 # Les gros fichiers (plus de 50 Mo) sont copiés en arrière-plan pour faire avancer la barre pendant la copie. En cas d'échec, nouvel essai sans les attributs étendus (utile pour certains volumes : disques FAT ou exFAT, coffre Cryptomator).
 copier_un() {  # copier_un SOURCE CIBLE TAILLE [NOM AFFICHÉ]
   local rc
+  [[ -e $2 ]] && deverrouiller "$2"   # reste verrouillé d'une copie interrompue
   rm -f "$2"; FICHIER_TMP=$2
   if (( $3 > 50000000 )); then
     cp -p "$1" "$2" 2>>"$TMP/cp.err" & CP_PID=$!
@@ -596,7 +605,7 @@ etape_iphone() {
           mkdir -p "$CORBEILLE" && print -r -- "Fichiers retirés de la sauvegarde (vidé à la prochaine exécution)" > "$CORBEILLE/_Journal.txt"
         fi
         corb="$CORBEILLE/iPhone/$nom"; [[ -e $corb ]] && corb="$corb $(date +%Y%m%d-%H%M%S)"
-        mkdir -p "${corb:h}" && mv "$ancien" "$corb"
+        mkdir -p "${corb:h}" && deplacer "$ancien" "$corb"
         if [[ ! -e $ancien && -d $corb ]]; then
           ok "Ancienne sauvegarde mise à la corbeille : $corb"
           print -r -- "ancienne sauvegarde iPhone ($(date_lisible $dd)) : ${corb#$CORBEILLE/}" >> "$CORBEILLE/_Journal.txt"
@@ -620,7 +629,7 @@ etape_iphone() {
     temps "Temps de copie" $T1
     nbd=$(find "$tmpd" -type f ! -name .DS_Store | wc -l | tr -d ' ')
     ocd=$(taille_dossier "$tmpd")
-    if (( ${#ERR_IPHONE} == 0 && nbd == NBC && ocd == TOTAL )) && mv "$tmpd" "$ancien"; then
+    if (( ${#ERR_IPHONE} == 0 && nbd == NBC && ocd == TOTAL )) && deplacer "$tmpd" "$ancien"; then
       ok "Sauvegarde iPhone copiée : $(nombre $nbd) fichiers, $(taille $ocd) → $ancien"
       marque_retire iphone
       [[ -n $avant && $(stat -c %Y "$a/Status.plist" 2>/dev/null) != $avant ]] \
@@ -921,7 +930,7 @@ vers_corbeille() {  # vers_corbeille NOM RACINE_DEST CHEMIN MOTIF
   local cible="$CORBEILLE/$1/$3"
   mkdir -p "${cible:h}" || return 1
   [[ -e $cible ]] && cible="$cible.$(date +%H%M%S)"
-  mv "$2/$3" "$cible" || return 1
+  deplacer "$2/$3" "$cible" || return 1
   print -r -- "$4 : $1/$3" >> "$CORBEILLE/_Journal.txt"; (( ++NB_CORB ))
 }
 
@@ -939,14 +948,14 @@ for i in {1..$NP}; do
     if rm -f "$dst/$p"; then print -r -- "lien symbolique retiré : ${NOMS[i]}/$p → $l" >> "$CORBEILLE/_Journal.txt"; (( ++NB_LIENS ))
     else ERREURS+=("${NOMS[i]} : impossible de retirer le lien $p"); fi
   done < "$TMP/d$i.l"
-  find "$dst" -name '.~sauv-*' -type f -delete 2>/dev/null
+  find "$dst" -name '.~sauv-*' -type f -print0 2>/dev/null | while IFS= read -r -d '' p; do deverrouiller "$p"; rm -f "$p"; done
   print -rn -- "  ${NOMS[i]} : suppressions et déplacements…"
   while IFS=$SEP read -r t sz mt osz omt p p2; do
     [[ $t == D ]] && { vers_corbeille "${NOMS[i]}" "$dst" "$p" "supprimé" || ERREURS+=("${NOMS[i]} : impossible de retirer $p"); }
   done < "$TMP/p$i"
   while IFS=$SEP read -r t sz mt osz omt p p2; do
     case $t in
-      C) if [[ ! -e "$dst/$p" ]] && mkdir -p "$dst/${p:h}" 2>/dev/null && mv "$dst/$p2" "$dst/$p" 2>/dev/null; then (( ++NB_DEP ))
+      C) if [[ ! -e "$dst/$p" ]] && mkdir -p "$dst/${p:h}" 2>/dev/null && deplacer "$dst/$p2" "$dst/$p"; then (( ++NB_DEP ))
          else print -r -- "$i${SEP}A$SEP$sz$SEP$p" >> "$TMP/copies"
               [[ -e "$dst/$p2" ]] && { vers_corbeille "${NOMS[i]}" "$dst" "$p2" "déplacé (recopié)" || ERREURS+=("${NOMS[i]} : impossible de retirer $p2"); }; fi;;
       A|M) print -r -- "$i$SEP$t$SEP$sz$SEP$p" >> "$TMP/copies";;
@@ -970,7 +979,7 @@ if (( NBC > 0 )); then
     elif ! copier_un "$src/$p" "$tmpf" $sz "${NOMS[i]}/$p"; then ERREURS+=("${NOMS[i]} : copie impossible de $p")
     else
       if [[ -e "$dst/$p" ]]; then vers_corbeille "${NOMS[i]}" "$dst" "$p" "ancienne version" || { rm -f "$tmpf"; ERREURS+=("${NOMS[i]} : ancienne version impossible à retirer : $p"); (( FAIT += sz )); continue; }; fi
-      mv "$tmpf" "$dst/$p" && (( ++NB_COP )) || ERREURS+=("${NOMS[i]} : copie impossible de $p")
+      deplacer "$tmpf" "$dst/$p" && (( ++NB_COP )) || ERREURS+=("${NOMS[i]} : copie impossible de $p")
     fi
     (( FAIT += sz ))
   done < "$TMP/copies"

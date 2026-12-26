@@ -12,7 +12,7 @@ Les scripts gèrent aussi le cas d'un dossier cloud synchronisé et d'un coffre 
 
 Un quatrième script, pour macOS, copie ensuite ce disque de sauvegarde vers un second disque, pour garder une copie de secours (copie N-1). Il vérifie que la copie se fait dans le bon sens : un disque plus ancien ne peut jamais écraser le plus récent. Voir [Copie d'un disque vers un autre](#copie-dun-disque-vers-un-autre-macos).
 
-**Version actuelle : 1.0.8** ([historique des versions](#historique-des-versions)).
+**Version actuelle : 1.0.9** ([historique des versions](#historique-des-versions)).
 
 ![Exemple de rapport HTML affiché avant la sauvegarde](Exemple%20de%20rapport.png)
 
@@ -444,6 +444,7 @@ Conseils :
 | `⚠️ … % des fichiers de la sauvegarde seraient retirés` | Vérifie que la source est complète avant de taper `oui`. |
 | `⛔ Espace insuffisant` | Libère de la place sur le disque. |
 | `⛔ Impossible de vider la corbeille` | Un fichier a bloqué la suppression, même après 3 essais. La ligne « Reste » indique lequel. Ferme les fenêtres ouvertes sur la corbeille, supprime-la toi-même, puis relance le script. |
+| `impossible de retirer …` ou `copie impossible de …` | Le disque a refusé l'opération, même une fois l'élément déverrouillé. La ligne « Détail système » donne la raison. Aucun fichier n'est effacé dans ce cas, et le script réessaie au prochain lancement. |
 | `⚠️ … élément(s) illisible(s) ignoré(s)` | Un problème d'autorisations. Sous macOS, vérifie l'accès de Terminal dans Réglages Système > Confidentialité et sécurité. |
 | `⚠️ … différence(s) entre la source et la sauvegarde` | Des fichiers ont changé pendant la copie : relance le script. |
 | `⛔ Impossible de lire …/MobileSync/Backup` | Dossier absent ou accès refusé. Sous macOS, donne l'« Accès complet au disque » à Terminal. |
@@ -471,6 +472,7 @@ Code de sortie : `0` réussite ou rien à faire, `1` erreur bloquante, `2` sauve
 Les trois versions ont été testées sur des données d'exemple :
 
 - première sauvegarde, dossier renommé, fichiers modifiés, supprimés et en lecture seule ;
+- fichiers et dossiers verrouillés ou protégés contre la suppression (macOS), sur un disque de test qui applique ces protections ;
 - noms avec accents, guillemets et caractères spéciaux, liens symboliques ;
 - noms accentués enregistrés sous deux formes différentes (macOS), sur un disque de test qui reproduit le comportement d'APFS et de HFS+ ;
 - interruption (Ctrl + C et arrêt brutal) puis reprise, sauvegarde iPhone avec reprise ;
@@ -489,6 +491,7 @@ Les retours sur un vrai Mac ou un vrai PC Windows sont les bienvenus.
 
 | Version | Changements |
 |---|---|
+| 1.0.9 | Un élément verrouillé ou protégé sur le disque (« Verrouillé » dans le Finder, suppression interdite, dossier en lecture seule) est déverrouillé, puis déplacé ou mis à la corbeille, au lieu de provoquer l'erreur « impossible de retirer ». Un fichier verrouillé dans la source est maintenant copié. Scripts macOS et Linux |
 | 1.0.8 | Analyse : pendant la lecture, une ligne indique le nombre de fichiers lus et le temps écoulé. Les scripts macOS et Linux lisent la source et la sauvegarde (ou les deux disques) en même temps, à l'analyse comme à la vérification : sur deux disques différents, la lecture prend le temps du plus lent au lieu de la somme des deux |
 | 1.0.7 | Un dossier qui n'existe plus dans la source, mais qui contient encore sur le disque des fichiers ignorés par le script (nom avec retour à la ligne, fichier système), est mis à la corbeille au lieu de provoquer l'erreur « dossier non vide conservé » à chaque passage. Scripts macOS et Linux |
 | 1.0.6 | Le temps de chaque étape s'affiche (analyse, vidage de la corbeille, suppressions et déplacements, copie, vérification), ainsi que la durée totale, au format « 1 h 02 min 05 s ». La barre de progression passe sur trois lignes, avec un temps restant mieux estimé quand il reste beaucoup de petits fichiers. La vérification finale a aussi sa barre d'avancement. Les déplacements du résumé s'affichent un par ligne |
@@ -517,7 +520,7 @@ The scripts also handle a synced cloud folder and an unlocked Cryptomator vault,
 
 A fourth script, for macOS, then copies that backup drive to a second drive, to keep a spare copy (N-1 copy). It checks that the copy goes in the right direction: an older drive can never overwrite the most recent one. See [Disk-to-disk copy](#disk-to-disk-copy-macos).
 
-**Current version: 1.0.8** ([version history](#version-history)).
+**Current version: 1.0.9** ([version history](#version-history)).
 
 **Language note:** the scripts' messages, comments and settings are in French. This section explains everything you need. The main settings are `DISQUE` (backup drive), `NOMS` (names), `SOURCES`, `DESTINATIONS`, `EXCLUSIONS`, `COFFRE` (vault) and `CORBEILLE_NOM` (recycle folder). To start a backup, type `oui` ("yes"); to answer the other questions, type `o` (yes) or `n` (no).
 
@@ -953,6 +956,7 @@ The messages are in French. Here is what they mean:
 | `⚠️ … % des fichiers de la sauvegarde seraient retirés` | …% of the backup's files would be removed: check the source is complete before typing `oui`. |
 | `⛔ Espace insuffisant` | Not enough space: free some space on the drive. |
 | `⛔ Impossible de vider la corbeille` | Can't empty the recycle folder: a file blocked the deletion, even after 3 attempts. The « Reste » ("left") line shows which one. Close any window open on the recycle folder, delete it yourself, then run the script again. |
+| `impossible de retirer …` or `copie impossible de …` | Can't remove, or can't copy: the drive refused the operation, even after the item was unlocked. The « Détail système » ("system details") line gives the reason. No file is erased in that case, and the script tries again on the next run. |
 | `⚠️ … élément(s) illisible(s) ignoré(s)` | Unreadable items skipped: a permissions problem. On macOS, check Terminal's access in System Settings > Privacy & Security. |
 | `⚠️ … différence(s) entre la source et la sauvegarde` | Differences between source and backup: files changed during the copy, run the script again. |
 | `⛔ Impossible de lire …/MobileSync/Backup` | Can't read the iPhone backup folder: missing folder or access denied. On macOS, give Terminal "Full Disk Access". |
@@ -980,6 +984,7 @@ Exit code: `0` success or nothing to do, `1` blocking error, `2` backup finished
 All three versions were tested on sample data:
 
 - first backup, renamed folder, modified, deleted and read-only files;
+- locked files and folders, or protected against deletion (macOS), on a test drive that enforces these protections;
 - names with accents, quotes and special characters, symbolic links;
 - accented names stored in two different forms (macOS), on a test drive that reproduces APFS and HFS+ behaviour;
 - interruption (Ctrl + C and hard kill) then resume, iPhone backup with resume;
@@ -998,6 +1003,7 @@ Feedback from a real Mac or Windows PC is welcome.
 
 | Version | Changes |
 |---|---|
+| 1.0.9 | An item that is locked or protected on the drive ("Locked" in the Finder, deletion denied, read-only folder) is unlocked, then moved or sent to the recycle folder, instead of causing the « impossible de retirer » ("can't remove") error. A file that is locked in the source is now copied. macOS and Linux scripts |
 | 1.0.8 | Analysis: while reading, a line shows the number of files read and the elapsed time. The macOS and Linux scripts read the source and the backup (or both drives) at the same time, for the analysis as for the final check: on two different drives, reading takes the time of the slower one instead of the sum of both |
 | 1.0.7 | A folder that no longer exists in the source, but still holds files the script ignores on the drive (name with a line break, system file), is moved to the recycle folder instead of causing the « dossier non vide conservé » error at every run. macOS and Linux scripts |
 | 1.0.6 | The time of each step is shown (analysis, emptying the recycle folder, deletions and moves, copy, check), along with the total duration, as "1 h 02 min 05 s". The progress bar now uses three lines, with a better time-left estimate when many small files remain. The final check also has a progress bar. Moves in the summary are listed one per line |

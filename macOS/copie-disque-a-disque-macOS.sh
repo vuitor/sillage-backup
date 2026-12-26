@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # Sillage backup – copie-disque-a-disque-macOS.sh
-# Copie d'un disque dur vers un autre (copie N-1), avec vérification du sens de la copie (macOS). Version 1.0.8 · Licence MIT
+# Copie d'un disque dur vers un autre (copie N-1), avec vérification du sens de la copie (macOS). Version 1.0.9 · Licence MIT
 # Disk-to-disk copy (N-1 copy) with copy-direction checks (macOS). Documentation in French and English: README.md
 #
 # Lancement :  zsh copie-disque-a-disque-macOS.sh
@@ -141,6 +141,15 @@ monte()  { mount | grep -qF " on $1 ("; }                 # un volume est monté
 
 # Rend un dossier supprimable : cp -p conserve les ACL (par exemple « interdire la suppression ») et le verrouillage (uchg, uappnd) des fichiers d'origine, comme ceux d'une sauvegarde iPhone, ce qui empêcherait rm de les effacer. On les retire, et on redonne le droit d'écriture. Les liens symboliques ne sont pas suivis.
 deverrouiller() { chflags -R nouchg,nouappnd "$1" 2>/dev/null; chmod -R -N "$1" 2>/dev/null; chmod -R u+w "$1" 2>/dev/null; return 0; }   # le verrouillage d'abord : il bloque aussi chmod
+# Déplace un élément sur le disque de sauvegarde. macOS refuse de déplacer un élément protégé : « Verrouillé » dans le Finder (uchg), ACL qui interdit la suppression, dossier sans droit d'écriture. Dans ce cas seulement, on retire la protection de l'élément, puis celle des dossiers de départ et d'arrivée, et on réessaie. En cas d'échec, l'erreur du système est ajoutée à $TMP/cp.err.
+deplacer() {  # deplacer ANCIEN NOUVEAU
+  mv "$1" "$2" 2>/dev/null && return 0
+  [[ -e $1 ]] || return 1
+  local d
+  deverrouiller "$1"; mv "$1" "$2" 2>/dev/null && return 0
+  for d in "${1:h}" "${2:h}"; do chflags nouchg,nouappnd "$d"; chmod -N "$d"; chmod u+w "$d"; done 2>/dev/null
+  mv "$1" "$2" 2>>"$TMP/cp.err"
+}
 
 # Supprime un dossier (corbeille, ancienne sauvegarde iPhone), en 3 essais espacés de 2 secondes. Le Finder ou Spotlight peuvent recréer un fichier caché (.DS_Store, par exemple) dans un dossier ouvert pendant sa suppression : rm échoue alors avec « Directory not empty », et un nouvel essai suffit. En cas d'échec, la cause est dans $TMP/rm.err.
 supprimer() {  # supprimer DOSSIER
@@ -446,6 +455,7 @@ tuer_arbre() { local p; kill -STOP $1 2>/dev/null; for p in $(pgrep -P $1 2>/dev
 # Les gros fichiers (plus de 50 Mo) sont copiés en arrière-plan pour faire avancer la barre pendant la copie. En cas d'échec, nouvel essai sans les attributs étendus (utile pour certains volumes, comme un coffre Cryptomator).
 copier_un() {  # copier_un SOURCE CIBLE TAILLE [NOM AFFICHÉ]
   local rc
+  [[ -e $2 ]] && deverrouiller "$2"   # reste verrouillé d'une copie interrompue
   rm -f "$2"; FICHIER_TMP=$2
   if (( $3 > 50000000 )); then
     cp -p "$1" "$2" 2>>"$TMP/cp.err" & CP_PID=$!
@@ -711,7 +721,7 @@ vers_corbeille() {  # vers_corbeille CHEMIN MOTIF
   local cible="$CORBEILLE/$1"
   mkdir -p "${cible:h}" || return 1
   [[ -e $cible ]] && cible="$cible.$(date +%H%M%S)"
-  mv "$DST/$1" "$cible" || return 1
+  deplacer "$DST/$1" "$cible" || return 1
   print -r -- "$2 : $1" >> "$CORBEILLE/_Journal.txt"; (( ++NB_CORB ))
 }
 
@@ -724,14 +734,14 @@ while IFS= read -r p; do
   if rm -f "$DST/$p"; then print -r -- "lien symbolique retiré : $p → $l" >> "$CORBEILLE/_Journal.txt"; print -r -- "$p  →  $l" >> "$TMP/j.L"; (( ++NB_LIENS ))
   else ERREURS+=("impossible de retirer le lien $p"); fi
 done < "$TMP/d1.l"
-find "$DST" -name '.~sauv-*' -type f -delete 2>/dev/null
+find "$DST" -name '.~sauv-*' -type f -print0 2>/dev/null | while IFS= read -r -d '' p; do deverrouiller "$p"; rm -f "$p"; done
 print -rn -- "  Suppressions et déplacements…"
 while IFS=$SEP read -r t sz mt osz omt p p2; do
   [[ $t == D ]] && { vers_corbeille "$p" "supprimé" && print -r -- "$p" >> "$TMP/j.D" || ERREURS+=("impossible de retirer $p"); }
 done < "$TMP/p1"
 while IFS=$SEP read -r t sz mt osz omt p p2; do
   case $t in
-    C) if [[ ! -e "$DST/$p" ]] && mkdir -p "$DST/${p:h}" 2>/dev/null && mv "$DST/$p2" "$DST/$p" 2>/dev/null; then (( ++NB_DEP )); print -r -- "$p2  →  $p" >> "$TMP/j.C"
+    C) if [[ ! -e "$DST/$p" ]] && mkdir -p "$DST/${p:h}" 2>/dev/null && deplacer "$DST/$p2" "$DST/$p"; then (( ++NB_DEP )); print -r -- "$p2  →  $p" >> "$TMP/j.C"
        else print -r -- "1${SEP}A$SEP$sz$SEP$p" >> "$TMP/copies"
             [[ -e "$DST/$p2" ]] && { vers_corbeille "$p2" "déplacé (recopié)" && print -r -- "$p2  (déplacé vers $p, recopié)" >> "$TMP/j.D" || ERREURS+=("impossible de retirer $p2"); }; fi;;
     A|M) print -r -- "1$SEP$t$SEP$sz$SEP$p" >> "$TMP/copies";;
@@ -753,7 +763,7 @@ if (( NBC > 0 )); then
     elif ! copier_un "$SRC/$p" "$tmpf" $sz "$p"; then ERREURS+=("copie impossible de $p")
     else
       if [[ -e "$DST/$p" ]]; then vers_corbeille "$p" "ancienne version" || { rm -f "$tmpf"; ERREURS+=("ancienne version impossible à retirer : $p"); (( FAIT += sz )); continue; }; fi
-      if mv "$tmpf" "$DST/$p"; then (( ++NB_COP )); print -r -- "$p" >> "$TMP/j.$t"; else ERREURS+=("copie impossible de $p"); fi
+      if deplacer "$tmpf" "$DST/$p"; then (( ++NB_COP )); print -r -- "$p" >> "$TMP/j.$t"; else ERREURS+=("copie impossible de $p"); fi
     fi
     (( FAIT += sz ))
   done < "$TMP/copies"
